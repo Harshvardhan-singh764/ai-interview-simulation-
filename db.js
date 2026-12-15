@@ -1,198 +1,21 @@
 // ============================================================
-// Database & Authentication Layer (SQLite via node:sqlite)
+// Database & Authentication Layer
+// Supports Supabase PostgreSQL (Production / Vercel) & SQLite (Local Dev)
 // With Strict 10-Digit Phone, RFC Email Validation & Full Login History Audit
 // ============================================================
 const crypto = require('crypto');
 const path = require('path');
-const fs = require('fs');
 
-// Vercel serverless environment check:
-// On Vercel, the app root directory is read-only. Store sqlite database in /tmp or use memory.
-const isVercel = !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-const DB_PATH = isVercel ? path.join('/tmp', 'database.sqlite') : path.join(__dirname, 'database.sqlite');
-
-let db;
-try {
-  const { DatabaseSync } = require('node:sqlite');
-  try {
-    db = new DatabaseSync(DB_PATH);
-  } catch (fsErr) {
-    console.warn('[DB] Could not open database at ' + DB_PATH + ', falling back to in-memory SQLite:', fsErr.message);
-    db = new DatabaseSync(':memory:');
-  }
-} catch (sqliteModuleErr) {
-  console.warn('[DB] node:sqlite is not available on this Node runtime, activating in-memory store:', sqliteModuleErr.message);
-  db = createMemorySqlFallback();
+function isUsingSupabase() {
+  return !!(process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
 }
-
-function createMemorySqlFallback() {
-  const mem = {
-    users: [],
-    otps: new Map(),
-    login_history: [],
-    failed_logins: new Map()
-  };
-
-  return {
-    exec: () => {},
-    prepare: (sql) => {
-      const s = sql.trim();
-      return {
-        run: (...params) => {
-          if (/INSERT INTO users/i.test(s)) {
-            const [id, name, email, phone, password_hash, avatar, title, bio, role, join_date, stats, skills, preferences, created_at, updated_at, location, linkedin, github, portfolio, experience_level, years_exp, current_company, education, certifications, target_role] = params;
-            mem.users.push({ id, name, email, phone, password_hash, avatar, title, bio, role, join_date, stats, skills, preferences, created_at, updated_at, location, linkedin, github, portfolio, experience_level, years_exp, current_company, education, certifications, target_role, login_count: 0 });
-          } else if (/INSERT OR REPLACE INTO otps/i.test(s)) {
-            const [phone, otp, expires_at] = params;
-            mem.otps.set(phone, { phone, otp, expires_at });
-          } else if (/DELETE FROM otps/i.test(s)) {
-            const [phone] = params;
-            mem.otps.delete(phone);
-          } else if (/INSERT INTO login_history/i.test(s)) {
-            const [id, user_id, identifier, login_method, status, ip_address, user_agent, risk_score, risk_reason, timestamp] = params;
-            mem.login_history.unshift({ id, user_id, identifier, login_method, status, ip_address, user_agent, risk_score, risk_reason, timestamp });
-          } else if (/UPDATE users SET password_hash = \?, updated_at = \? WHERE email = \?/i.test(s)) {
-            const [password_hash, updated_at, email] = params;
-            const u = mem.users.find(x => x.email.toLowerCase() === (email || '').toLowerCase());
-            if (u) { u.password_hash = password_hash; u.updated_at = updated_at; }
-          } else if (/UPDATE users SET login_count/i.test(s)) {
-            const [last_login_at, email] = params;
-            const u = mem.users.find(x => x.email.toLowerCase() === (email || '').toLowerCase());
-            if (u) { u.login_count = (u.login_count || 0) + 1; u.last_login_at = last_login_at; }
-          } else if (/UPDATE users SET/i.test(s)) {
-            const [name, phone, title, bio, avatar, skills, preferences, location, linkedin, github, portfolio, experience_level, years_exp, current_company, education, certifications, target_role, updated_at, email] = params;
-            const u = mem.users.find(x => x.email.toLowerCase() === (email || '').toLowerCase());
-            if (u) {
-              Object.assign(u, { name, phone, title, bio, avatar, skills, preferences, location, linkedin, github, portfolio, experience_level, years_exp, current_company, education, certifications, target_role, updated_at });
-            }
-          } else if (/INSERT INTO failed_logins/i.test(s) || /UPDATE failed_logins/i.test(s)) {
-            const id = params[params.length - 1] || params[0];
-            mem.failed_logins.set(id, { attempts: params[1] || 1, last_failed_at: Date.now() });
-          } else if (/DELETE FROM failed_logins/i.test(s)) {
-            mem.failed_logins.delete(params[0]);
-          }
-          return { changes: 1 };
-        },
-        get: (...params) => {
-          if (/FROM users WHERE email = \?/i.test(s)) {
-            const email = (params[0] || '').toLowerCase();
-            return mem.users.find(x => x.email.toLowerCase() === email) || null;
-          } else if (/FROM users WHERE phone = \?/i.test(s)) {
-            const phone = params[0] || '';
-            return mem.users.find(x => x.phone === phone) || null;
-          } else if (/FROM users WHERE id = \?/i.test(s)) {
-            const id = params[0] || '';
-            return mem.users.find(x => x.id === id) || null;
-          } else if (/FROM otps WHERE phone = \?/i.test(s)) {
-            const phone = params[0] || '';
-            return mem.otps.get(phone) || null;
-          } else if (/FROM failed_logins/i.test(s)) {
-            return mem.failed_logins.get(params[0]) || null;
-          } else if (/SELECT COUNT\(\*\) as total FROM users/i.test(s)) {
-            return { total: mem.users.length };
-          } else if (/SELECT COUNT\(\*\) as total FROM login_history WHERE status = 'SUCCESS'/i.test(s)) {
-            return { total: mem.login_history.filter(x => x.status === 'SUCCESS').length };
-          } else if (/SELECT COUNT\(\*\) as total FROM login_history WHERE status = 'FAILED'/i.test(s)) {
-            return { total: mem.login_history.filter(x => x.status === 'FAILED').length };
-          }
-          return null;
-        },
-        all: (...params) => {
-          if (/FROM login_history WHERE identifier = \?/i.test(s)) {
-            const id = (params[0] || '').toLowerCase();
-            const limit = params[1] || 10;
-            return mem.login_history.filter(x => x.identifier.toLowerCase() === id).slice(0, limit);
-          } else if (/FROM login_history ORDER BY/i.test(s)) {
-            const limit = params[0] || 10;
-            return mem.login_history.slice(0, limit);
-          }
-          return [];
-        }
-      };
-    }
-  };
-}
-
-// Initialize SQLite Schema
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id TEXT PRIMARY KEY,
-    name TEXT NOT NULL,
-    email TEXT UNIQUE NOT NULL COLLATE NOCASE,
-    phone TEXT,
-    password_hash TEXT NOT NULL,
-    avatar TEXT,
-    title TEXT,
-    bio TEXT,
-    role TEXT DEFAULT 'user',
-    join_date TEXT,
-    stats TEXT,
-    skills TEXT,
-    preferences TEXT,
-    login_count INTEGER DEFAULT 0,
-    last_login_at TEXT,
-    created_at TEXT,
-    updated_at TEXT
-  );
-
-  CREATE TABLE IF NOT EXISTS otps (
-    phone TEXT PRIMARY KEY,
-    otp TEXT NOT NULL,
-    expires_at INTEGER NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS login_history (
-    id TEXT PRIMARY KEY,
-    user_id TEXT,
-    identifier TEXT NOT NULL COLLATE NOCASE,
-    login_method TEXT NOT NULL,
-    status TEXT NOT NULL,
-    ip_address TEXT,
-    user_agent TEXT,
-    risk_score INTEGER DEFAULT 0,
-    risk_reason TEXT,
-    timestamp TEXT NOT NULL
-  );
-
-  CREATE TABLE IF NOT EXISTS failed_logins (
-    identifier TEXT PRIMARY KEY COLLATE NOCASE,
-    attempts INTEGER DEFAULT 1,
-    first_failed_at INTEGER NOT NULL,
-    last_failed_at INTEGER NOT NULL,
-    locked_until INTEGER DEFAULT 0
-  );
-`);
-
-// Safely ensure new columns exist if table was already created
-try { db.exec('ALTER TABLE users ADD COLUMN login_count INTEGER DEFAULT 0'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN last_login_at TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN location TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN linkedin TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN github TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN portfolio TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN experience_level TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN years_exp TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN current_company TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN education TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN certifications TEXT'); } catch(e) {}
-try { db.exec('ALTER TABLE users ADD COLUMN target_role TEXT'); } catch(e) {}
 
 // ============================================================
 // VALIDATION & SANITIZATION HELPERS
 // ============================================================
 
-/**
- * Validates standard 10-digit mobile phone numbers.
- * Strips formatting (spaces, +, -, (), dots) and extracts 10 digits.
- * Accepts:
- *  - 10 digits: "9876543210"
- *  - 11 digits with country code: "+1 9876543210"
- *  - 12 digits with country code: "+91 9876543210"
- * Rejects numbers that are not 10 digits or repeating junk like "0000000000".
- */
 function normalizePhoneNumber(rawPhone) {
   if (!rawPhone || typeof rawPhone !== 'string') return null;
-  // Remove invisible/zero-width characters and spaces
   const clean = rawPhone.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
   const digits = clean.replace(/\D/g, '');
 
@@ -206,22 +29,20 @@ function normalizePhoneNumber(rawPhone) {
   }
 
   if (normalized) {
-    // Reject repeating junk numbers (e.g. 0000000000, 1111111111)
     if (/^(\d)\1{9}$/.test(normalized)) return null;
+    if (['1234567890', '0123456789', '9876543210'].includes(normalized) && normalized === '1234567890') {
+      return null;
+    }
     return normalized;
   }
   return null;
 }
 
-/**
- * Strict RFC-compliant email validator.
- * Ensures local part, @ symbol, valid domain name, and minimum 2-character TLD.
- */
 function isValidEmail(email) {
   if (!email || typeof email !== 'string') return false;
   const clean = email.replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase();
-  
   if (clean.length < 5 || clean.length > 254) return false;
+
   const emailRegex = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
   if (!emailRegex.test(clean)) return false;
 
@@ -230,51 +51,37 @@ function isValidEmail(email) {
   if (!domain || !domain.includes('.')) return false;
 
   const domainParts = domain.split('.');
-  if (domainParts.some(p => p.length === 0 || p.length > 63)) return false;
+  if (domainParts.some(part => part.length === 0 || part.length > 63)) return false;
   const tld = domainParts[domainParts.length - 1];
   if (!/^[a-zA-Z]{2,24}$/.test(tld)) return false;
 
   return true;
 }
 
-/**
- * Analyzes credentials for extreme conditions / security anomalies:
- * SQL injection patterns, script injection, buffer overflow payloads.
- */
 function assessSecurityRisk(identifier, password = '') {
+  const str = `${identifier} ${password}`;
   let riskScore = 0;
-  const reasons = [];
+  let reasons = [];
 
-  const combined = `${identifier || ''} ${password || ''}`;
-
-  // SQL Injection signatures
-  if (/(\b(UNION|SELECT|DROP|INSERT|DELETE|UPDATE|ALTER|CREATE|EXEC)\b)|(--|;|\/\*)/i.test(combined)) {
-    riskScore += 60;
-    reasons.push('SQL injection signature detected');
+  if (/(--|;|\/\*|\*\/|UNION\s+SELECT|DROP\s+TABLE|OR\s+1=1|'\s*OR\s*')/i.test(str)) {
+    riskScore += 80;
+    reasons.push('SQL injection attempt');
   }
-
-  // XSS / Script signatures
-  if (/<script|javascript:|onerror=|onload=/i.test(combined)) {
-    riskScore += 60;
+  if (/(<script|javascript:|onerror=|onload=)/i.test(str)) {
+    riskScore += 70;
     reasons.push('XSS payload detected');
   }
-
-  // Excessive length (Buffer overflow or DOS attempt)
-  if ((identifier && identifier.length > 200) || (password && password.length > 250)) {
-    riskScore += 40;
-    reasons.push('Excessive input length anomaly');
+  if ((identifier && identifier.length > 150) || (password && password.length > 128)) {
+    riskScore += 50;
+    reasons.push('Oversized payload');
   }
 
   return {
-    riskScore: Math.min(100, riskScore),
     isSuspicious: riskScore >= 50,
-    riskReason: reasons.length > 0 ? reasons.join(', ') : 'Normal verification'
+    riskScore,
+    riskReason: reasons.length > 0 ? reasons.join(', ') : 'Normal'
   };
 }
-
-// ============================================================
-// PASSWORD HASHING (SCRYPT)
-// ============================================================
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -283,9 +90,7 @@ function hashPassword(password) {
 }
 
 function verifyPassword(password, stored) {
-  if (!stored) return false;
-  // If stored in plain text (legacy fallback)
-  if (!stored.includes(':')) {
+  if (!stored || !stored.includes(':')) {
     return password === stored;
   }
   const [salt, hash] = stored.split(':');
@@ -294,30 +99,406 @@ function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(Buffer.from(hash, 'hex'), Buffer.from(verifyHash, 'hex'));
 }
 
+function parseJsonField(val, fallback) {
+  if (val === undefined || val === null || val === '') return fallback;
+  if (typeof val === 'object') return val;
+  if (typeof val === 'string') {
+    try { return JSON.parse(val); } catch (e) { return fallback; }
+  }
+  return fallback;
+}
+
 function sanitizeUser(user) {
   if (!user) return null;
   const copy = { ...user };
   delete copy.password_hash;
-  if (typeof copy.stats === 'string') {
-    try { copy.stats = JSON.parse(copy.stats); } catch(e) {}
-  }
-  if (typeof copy.skills === 'string') {
-    try { copy.skills = JSON.parse(copy.skills); } catch(e) {}
-  }
-  if (typeof copy.preferences === 'string') {
-    try { copy.preferences = JSON.parse(copy.preferences); } catch(e) {}
-  }
+  copy.stats = parseJsonField(copy.stats, {});
+  copy.skills = parseJsonField(copy.skills, []);
+  copy.preferences = parseJsonField(copy.preferences, {});
+  if (copy.phone === null) copy.phone = '';
   return copy;
+}
+
+// ============================================================
+// SQLITE STORE (LOCAL DEV / FALLBACK)
+// ============================================================
+
+function createSqliteStore() {
+  const isVercel = !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+  const DB_PATH = isVercel ? path.join('/tmp', 'database.sqlite') : path.join(__dirname, 'database.sqlite');
+
+  let sqliteDb;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    try {
+      sqliteDb = new DatabaseSync(DB_PATH);
+    } catch (fsErr) {
+      console.warn('[DB] Could not open SQLite at ' + DB_PATH + ', using :memory::', fsErr.message);
+      sqliteDb = new DatabaseSync(':memory:');
+    }
+  } catch (err) {
+    throw new Error('node:sqlite is unavailable and Supabase is not configured: ' + err.message);
+  }
+
+  sqliteDb.exec(`
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      email TEXT UNIQUE NOT NULL COLLATE NOCASE,
+      phone TEXT,
+      password_hash TEXT NOT NULL,
+      avatar TEXT,
+      title TEXT,
+      bio TEXT,
+      role TEXT DEFAULT 'user',
+      join_date TEXT,
+      stats TEXT,
+      skills TEXT,
+      preferences TEXT,
+      login_count INTEGER DEFAULT 0,
+      last_login_at TEXT,
+      created_at TEXT,
+      updated_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS otps (
+      phone TEXT PRIMARY KEY,
+      otp TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS login_history (
+      id TEXT PRIMARY KEY,
+      user_id TEXT,
+      identifier TEXT NOT NULL COLLATE NOCASE,
+      login_method TEXT NOT NULL,
+      status TEXT NOT NULL,
+      ip_address TEXT,
+      user_agent TEXT,
+      risk_score INTEGER DEFAULT 0,
+      risk_reason TEXT,
+      timestamp TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS failed_logins (
+      identifier TEXT PRIMARY KEY COLLATE NOCASE,
+      attempts INTEGER DEFAULT 1,
+      first_failed_at INTEGER NOT NULL,
+      last_failed_at INTEGER NOT NULL,
+      locked_until INTEGER DEFAULT 0
+    );
+  `);
+
+  const extraCols = [
+    'login_count INTEGER DEFAULT 0', 'last_login_at TEXT', 'location TEXT',
+    'linkedin TEXT', 'github TEXT', 'portfolio TEXT', 'experience_level TEXT',
+    'years_exp TEXT', 'current_company TEXT', 'education TEXT',
+    'certifications TEXT', 'target_role TEXT'
+  ];
+  for (const col of extraCols) {
+    try { sqliteDb.exec(`ALTER TABLE users ADD COLUMN ${col}`); } catch (e) {}
+  }
+
+  return {
+    async findUserByEmail(email) {
+      return sqliteDb.prepare('SELECT * FROM users WHERE email = ?').get(email) || null;
+    },
+    async findUserById(id) {
+      return sqliteDb.prepare('SELECT * FROM users WHERE id = ?').get(id) || null;
+    },
+    async findUserByPhone(phone) {
+      return sqliteDb.prepare('SELECT * FROM users WHERE phone = ?').get(phone) || null;
+    },
+    async insertUser(u) {
+      sqliteDb.prepare(`
+        INSERT INTO users (id, name, email, phone, password_hash, avatar, title, bio, role, join_date, stats, skills, preferences, login_count, last_login_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        u.id, u.name, u.email, u.phone || '', u.password_hash, u.avatar, u.title, u.bio,
+        u.role, u.join_date, JSON.stringify(u.stats || {}), JSON.stringify(u.skills || []),
+        JSON.stringify(u.preferences || {}), u.login_count || 1, u.last_login_at, u.created_at, u.updated_at
+      );
+    },
+    async updateUserByEmail(email, fields) {
+      const sets = [];
+      const vals = [];
+      for (const [k, v] of Object.entries(fields)) {
+        sets.push(`${k} = ?`);
+        if (k === 'stats' || k === 'skills' || k === 'preferences') {
+          vals.push(typeof v === 'string' ? v : JSON.stringify(v));
+        } else {
+          vals.push(v === null ? '' : v);
+        }
+      }
+      vals.push(email);
+      sqliteDb.prepare(`UPDATE users SET ${sets.join(', ')} WHERE email = ?`).run(...vals);
+    },
+    async incrementLoginSuccess(userId, now) {
+      sqliteDb.prepare('UPDATE users SET login_count = COALESCE(login_count, 0) + 1, last_login_at = ?, updated_at = ? WHERE id = ?').run(now, now, userId);
+    },
+    async getOtp(key) {
+      return sqliteDb.prepare('SELECT * FROM otps WHERE phone = ?').get(key) || null;
+    },
+    async upsertOtp(key, otp, expiresAt) {
+      sqliteDb.prepare('INSERT OR REPLACE INTO otps (phone, otp, expires_at) VALUES (?, ?, ?)').run(key, otp, expiresAt);
+    },
+    async deleteOtp(key) {
+      sqliteDb.prepare('DELETE FROM otps WHERE phone = ?').run(key);
+    },
+    async getFailedLogin(identifier) {
+      return sqliteDb.prepare('SELECT * FROM failed_logins WHERE identifier = ?').get(identifier) || null;
+    },
+    async upsertFailedLogin(rec) {
+      sqliteDb.prepare(`
+        INSERT OR REPLACE INTO failed_logins (identifier, attempts, first_failed_at, last_failed_at, locked_until)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(rec.identifier, rec.attempts, rec.first_failed_at, rec.last_failed_at, rec.locked_until);
+    },
+    async deleteFailedLogin(identifier) {
+      sqliteDb.prepare('DELETE FROM failed_logins WHERE identifier = ?').run(identifier);
+    },
+    async insertLoginHistory(ev) {
+      sqliteDb.prepare(`
+        INSERT INTO login_history (id, user_id, identifier, login_method, status, ip_address, user_agent, risk_score, risk_reason, timestamp)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(ev.id, ev.user_id, ev.identifier, ev.login_method, ev.status, ev.ip_address, ev.user_agent, ev.risk_score, ev.risk_reason, ev.timestamp);
+    },
+    async listLoginHistory(identifier, limit) {
+      if (identifier) {
+        return sqliteDb.prepare('SELECT * FROM login_history WHERE identifier = ? ORDER BY timestamp DESC LIMIT ?').all(identifier, limit);
+      }
+      return sqliteDb.prepare('SELECT * FROM login_history ORDER BY timestamp DESC LIMIT ?').all(limit);
+    },
+    async getAuthStats() {
+      const u = sqliteDb.prepare('SELECT COUNT(*) as c FROM users').get();
+      const ok = sqliteDb.prepare("SELECT COUNT(*) as c FROM login_history WHERE status = 'success'").get();
+      const fail = sqliteDb.prepare("SELECT COUNT(*) as c FROM login_history WHERE status != 'success'").get();
+      return { uniqueUsers: u ? u.c : 0, totalLogins: ok ? ok.c : 0, failedAttempts: fail ? fail.c : 0 };
+    }
+  };
+}
+
+// ============================================================
+// SUPABASE POSTGRES REST STORE (PRODUCTION / VERCEL)
+// ============================================================
+
+function createSupabaseStore() {
+  const baseUrl = process.env.SUPABASE_URL.replace(/\/+$/, '');
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  async function sbFetch(relPath, options = {}) {
+    const res = await fetch(`${baseUrl}/rest/v1/${relPath}`, {
+      method: options.method || 'GET',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        'Content-Type': 'application/json',
+        ...(options.headers || {})
+      },
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined
+    });
+
+    const text = await res.text();
+    let json = null;
+    try { json = text ? JSON.parse(text) : null; } catch (e) { json = text; }
+
+    if (!res.ok) {
+      const errMsg = (json && (json.message || json.hint || json.details)) || text || `HTTP ${res.status}`;
+      const err = new Error(`Supabase REST error (${res.status}): ${errMsg}`);
+      err.code = json && json.code;
+      err.status = res.status;
+      throw err;
+    }
+    return { data: json, headers: res.headers };
+  }
+
+  async function sbCount(relPath) {
+    const res = await fetch(`${baseUrl}/rest/v1/${relPath}`, {
+      method: 'HEAD',
+      headers: {
+        apikey: serviceKey,
+        Authorization: `Bearer ${serviceKey}`,
+        Prefer: 'count=exact'
+      }
+    });
+    const range = res.headers.get('content-range') || '';
+    const total = parseInt(range.split('/')[1], 10);
+    return Number.isFinite(total) ? total : 0;
+  }
+
+  return {
+    async findUserByEmail(email) {
+      const { data } = await sbFetch(`users?email=eq.${encodeURIComponent(email)}&limit=1`);
+      return Array.isArray(data) && data[0] ? data[0] : null;
+    },
+    async findUserById(id) {
+      const { data } = await sbFetch(`users?id=eq.${encodeURIComponent(id)}&limit=1`);
+      return Array.isArray(data) && data[0] ? data[0] : null;
+    },
+    async findUserByPhone(phone) {
+      const { data } = await sbFetch(`users?phone=eq.${encodeURIComponent(phone)}&limit=1`);
+      return Array.isArray(data) && data[0] ? data[0] : null;
+    },
+    async insertUser(u) {
+      const payload = {
+        ...u,
+        phone: u.phone ? u.phone : null,
+        stats: parseJsonField(u.stats, {}),
+        skills: parseJsonField(u.skills, []),
+        preferences: parseJsonField(u.preferences, {})
+      };
+      await sbFetch('users', {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: payload
+      });
+    },
+    async updateUserByEmail(email, fields) {
+      const payload = { ...fields };
+      if ('phone' in payload) payload.phone = payload.phone ? payload.phone : null;
+      if ('stats' in payload) payload.stats = parseJsonField(payload.stats, {});
+      if ('skills' in payload) payload.skills = parseJsonField(payload.skills, []);
+      if ('preferences' in payload) payload.preferences = parseJsonField(payload.preferences, {});
+      await sbFetch(`users?email=eq.${encodeURIComponent(email)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: payload
+      });
+    },
+    async incrementLoginSuccess(userId, now) {
+      const row = await this.findUserById(userId);
+      const nextCount = ((row && row.login_count) || 0) + 1;
+      await sbFetch(`users?id=eq.${encodeURIComponent(userId)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=minimal' },
+        body: { login_count: nextCount, last_login_at: now, updated_at: now }
+      });
+    },
+    async getOtp(key) {
+      const { data } = await sbFetch(`otps?phone=eq.${encodeURIComponent(key)}&limit=1`);
+      return Array.isArray(data) && data[0] ? data[0] : null;
+    },
+    async upsertOtp(key, otp, expiresAt) {
+      await sbFetch('otps?on_conflict=phone', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: { phone: key, otp, expires_at: expiresAt }
+      });
+    },
+    async deleteOtp(key) {
+      await sbFetch(`otps?phone=eq.${encodeURIComponent(key)}`, { method: 'DELETE' });
+    },
+    async getFailedLogin(identifier) {
+      const { data } = await sbFetch(`failed_logins?identifier=eq.${encodeURIComponent(identifier)}&limit=1`);
+      return Array.isArray(data) && data[0] ? data[0] : null;
+    },
+    async upsertFailedLogin(rec) {
+      await sbFetch('failed_logins?on_conflict=identifier', {
+        method: 'POST',
+        headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: rec
+      });
+    },
+    async deleteFailedLogin(identifier) {
+      await sbFetch(`failed_logins?identifier=eq.${encodeURIComponent(identifier)}`, { method: 'DELETE' });
+    },
+    async insertLoginHistory(ev) {
+      await sbFetch('login_history', {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: ev
+      });
+    },
+    async listLoginHistory(identifier, limit) {
+      const filter = identifier ? `identifier=eq.${encodeURIComponent(identifier)}&` : '';
+      const { data } = await sbFetch(`login_history?${filter}order=timestamp.desc&limit=${limit}`);
+      return Array.isArray(data) ? data : [];
+    },
+    async getAuthStats() {
+      const [uniqueUsers, totalLogins, failedAttempts] = await Promise.all([
+        sbCount('users?select=id'),
+        sbCount('login_history?status=eq.success&select=id'),
+        sbCount('login_history?status=neq.success&select=id')
+      ]);
+      return { uniqueUsers, totalLogins, failedAttempts };
+    }
+  };
+}
+
+let activeStore = null;
+function getStore() {
+  if (!activeStore) {
+    activeStore = isUsingSupabase() ? createSupabaseStore() : createSqliteStore();
+  }
+  return activeStore;
+}
+
+let seedPromise = null;
+async function ensureSeeded() {
+  if (seedPromise) return seedPromise;
+  seedPromise = (async () => {
+    try {
+      const store = getStore();
+      const existing = await store.findUserByEmail('harsh@example.com');
+      if (!existing) {
+        const now = new Date().toISOString();
+        await store.insertUser({
+          id: 'u1',
+          name: 'Harsh Vardhan Singh',
+          email: 'harsh@example.com',
+          phone: '9876543210',
+          password_hash: hashPassword('demo1234'),
+          avatar: 'HV',
+          title: 'Senior Software Engineer',
+          bio: 'Full-stack developer passionate about building scalable web applications and AI systems. Practicing system design and behavioral interviews.',
+          role: 'user',
+          join_date: '2024-01-15',
+          stats: {
+            interviewsCompleted: 14,
+            avgScore: 78,
+            hoursPracticed: '8.5h',
+            streakDays: 5,
+            topRole: 'Software Engineer',
+            topDifficulty: 'Intermediate'
+          },
+          skills: [
+            { name: 'JavaScript', score: 85 },
+            { name: 'React', score: 80 },
+            { name: 'Node.js', score: 75 },
+            { name: 'System Design', score: 70 },
+            { name: 'Data Structures', score: 68 },
+            { name: 'SQL', score: 82 }
+          ],
+          preferences: {
+            defaultRole: 'Software Engineer',
+            defaultDifficulty: 'Intermediate',
+            cameraDefault: true,
+            micDefault: true,
+            emailAlerts: true,
+            weeklyReport: false,
+            darkMode: false
+          },
+          login_count: 5,
+          last_login_at: now,
+          created_at: now,
+          updated_at: now
+        });
+      }
+    } catch (e) {
+      // Ignore duplicate seed conflicts on cold starts; allow retry if table wasn't ready
+      if (e && e.code !== '23505') {
+        console.warn('[DB] Demo seed notice:', e.message);
+      }
+    }
+  })();
+  return seedPromise;
 }
 
 // ============================================================
 // LOGIN HISTORY & RATE LIMIT AUDIT
 // ============================================================
 
-function checkRateLimit(identifier) {
+async function checkRateLimit(identifier) {
   if (!identifier) return { allowed: true };
   const cleanId = identifier.trim().toLowerCase();
-  const row = db.prepare('SELECT * FROM failed_logins WHERE identifier = ?').get(cleanId);
+  const row = await getStore().getFailedLogin(cleanId);
   if (!row) return { allowed: true };
 
   const now = Date.now();
@@ -331,62 +512,67 @@ function checkRateLimit(identifier) {
   return { allowed: true };
 }
 
-function recordFailedAttempt(identifier) {
+async function recordFailedAttempt(identifier) {
   if (!identifier) return;
   const cleanId = identifier.trim().toLowerCase();
   const now = Date.now();
-  const row = db.prepare('SELECT * FROM failed_logins WHERE identifier = ?').get(cleanId);
+  const store = getStore();
+  const row = await store.getFailedLogin(cleanId);
 
   if (!row) {
-    db.prepare(`
-      INSERT INTO failed_logins (identifier, attempts, first_failed_at, last_failed_at, locked_until)
-      VALUES (?, 1, ?, ?, 0)
-    `).run(cleanId, now, now);
+    await store.upsertFailedLogin({
+      identifier: cleanId,
+      attempts: 1,
+      first_failed_at: now,
+      last_failed_at: now,
+      locked_until: 0
+    });
+  } else if (now - row.first_failed_at > 5 * 60 * 1000) {
+    await store.upsertFailedLogin({
+      identifier: cleanId,
+      attempts: 1,
+      first_failed_at: now,
+      last_failed_at: now,
+      locked_until: 0
+    });
   } else {
-    // Reset if window exceeded 5 minutes
-    if (now - row.first_failed_at > 5 * 60 * 1000) {
-      db.prepare(`
-        UPDATE failed_logins 
-        SET attempts = 1, first_failed_at = ?, last_failed_at = ?, locked_until = 0
-        WHERE identifier = ?
-      `).run(now, now, cleanId);
-    } else {
-      const newAttempts = row.attempts + 1;
-      let lockedUntil = 0;
-      if (newAttempts >= 5) {
-        lockedUntil = now + (2 * 60 * 1000); // 2 minute lock
-      }
-      db.prepare(`
-        UPDATE failed_logins 
-        SET attempts = ?, last_failed_at = ?, locked_until = ?
-        WHERE identifier = ?
-      `).run(newAttempts, now, lockedUntil, cleanId);
-    }
+    const newAttempts = (row.attempts || 0) + 1;
+    const lockedUntil = newAttempts >= 5 ? now + (2 * 60 * 1000) : 0;
+    await store.upsertFailedLogin({
+      identifier: cleanId,
+      attempts: newAttempts,
+      first_failed_at: row.first_failed_at,
+      last_failed_at: now,
+      locked_until: lockedUntil
+    });
   }
 }
 
-function logLoginEvent({ userId, identifier, method, status, ip = '127.0.0.1', userAgent = 'Unknown', riskScore = 0, riskReason = 'Normal' }) {
+async function logLoginEvent({ userId, identifier, method, status, ip = '127.0.0.1', userAgent = 'Unknown', riskScore = 0, riskReason = 'Normal' }) {
   try {
+    const store = getStore();
     const id = 'log_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
     const now = new Date().toISOString();
     const cleanId = (identifier || 'unknown').trim().toLowerCase();
 
-    db.prepare(`
-      INSERT INTO login_history (id, user_id, identifier, login_method, status, ip_address, user_agent, risk_score, risk_reason, timestamp)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `).run(id, userId || null, cleanId, method, status, ip, userAgent, riskScore, riskReason, now);
+    await store.insertLoginHistory({
+      id,
+      user_id: userId || null,
+      identifier: cleanId,
+      login_method: method,
+      status,
+      ip_address: ip,
+      user_agent: userAgent,
+      risk_score: riskScore,
+      risk_reason: riskReason,
+      timestamp: now
+    });
 
     if (status === 'success' && userId) {
-      db.prepare(`
-        UPDATE users 
-        SET login_count = COALESCE(login_count, 0) + 1, last_login_at = ?, updated_at = ?
-        WHERE id = ?
-      `).run(now, now, userId);
-
-      // Clear failed login counter
-      db.prepare('DELETE FROM failed_logins WHERE identifier = ?').run(cleanId);
+      await store.incrementLoginSuccess(userId, now);
+      await store.deleteFailedLogin(cleanId);
     } else if (status !== 'success') {
-      recordFailedAttempt(cleanId);
+      await recordFailedAttempt(cleanId);
     }
   } catch (err) {
     console.error('Error logging login event:', err);
@@ -394,140 +580,54 @@ function logLoginEvent({ userId, identifier, method, status, ip = '127.0.0.1', u
 }
 
 // ============================================================
-// USER LOOKUP & SEEDING
+// USER LOOKUP & CORE AUTHENTICATION FUNCTIONS
 // ============================================================
 
-function getUserByEmail(email) {
+async function getUserByEmail(email) {
   if (!email) return null;
-  const row = db.prepare('SELECT * FROM users WHERE email = ?').get(email.trim().toLowerCase());
+  await ensureSeeded();
+  const row = await getStore().findUserByEmail(email.trim().toLowerCase());
   return row ? sanitizeUser(row) : null;
 }
 
-function getUserById(id) {
+async function getUserById(id) {
   if (!id) return null;
-  const row = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  await ensureSeeded();
+  const row = await getStore().findUserById(id);
   return row ? sanitizeUser(row) : null;
 }
 
-function getUserByPhone(phone) {
+async function getUserByPhone(phone) {
   const normalized = normalizePhoneNumber(phone);
   if (!normalized) return null;
-  const row = db.prepare('SELECT * FROM users WHERE phone = ?').get(normalized);
+  await ensureSeeded();
+  const row = await getStore().findUserByPhone(normalized);
   return row ? sanitizeUser(row) : null;
 }
 
-// Seed default demo user if harsh@example.com does not exist
-try {
-  const checkUser = db.prepare('SELECT id FROM users WHERE email = ?').get('harsh@example.com');
-  if (!checkUser) {
-    const defaultUser = {
-      id: 'u1',
-      name: 'Harsh Vardhan Singh',
-      email: 'harsh@example.com',
-      phone: '9876543210',
-      password_hash: hashPassword('demo1234'),
-      avatar: 'HV',
-      title: 'Senior Software Engineer',
-      bio: 'Full-stack developer passionate about building scalable web applications and AI systems. Practicing system design and behavioral interviews.',
-      role: 'user',
-      join_date: '2024-01-15',
-      stats: JSON.stringify({
-        interviewsCompleted: 14,
-        avgScore: 78,
-        hoursPracticed: '8.5h',
-        streakDays: 5,
-        topRole: 'Software Engineer',
-        topDifficulty: 'Intermediate'
-      }),
-      skills: JSON.stringify([
-        { name: 'JavaScript', score: 85 },
-        { name: 'React', score: 80 },
-        { name: 'Node.js', score: 75 },
-        { name: 'System Design', score: 70 },
-        { name: 'Data Structures', score: 68 },
-        { name: 'SQL', score: 82 }
-      ]),
-      preferences: JSON.stringify({
-        defaultRole: 'Software Engineer',
-        defaultDifficulty: 'Intermediate',
-        cameraDefault: true,
-        micDefault: true,
-        emailAlerts: true,
-        weeklyReport: false,
-        darkMode: false
-      }),
-      login_count: 5,
-      last_login_at: new Date().toISOString(),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString()
-    };
-
-    const insertStmt = db.prepare(`
-      INSERT INTO users (id, name, email, phone, password_hash, avatar, title, bio, role, join_date, stats, skills, preferences, login_count, last_login_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
-    insertStmt.run(
-      defaultUser.id,
-      defaultUser.name,
-      defaultUser.email,
-      defaultUser.phone,
-      defaultUser.password_hash,
-      defaultUser.avatar,
-      defaultUser.title,
-      defaultUser.bio,
-      defaultUser.role,
-      defaultUser.join_date,
-      defaultUser.stats,
-      defaultUser.skills,
-      defaultUser.preferences,
-      defaultUser.login_count,
-      defaultUser.last_login_at,
-      defaultUser.created_at,
-      defaultUser.updated_at
-    );
-  }
-} catch (e) {
-  console.error('Error seeding demo user:', e);
-}
-
-// ============================================================
-// CORE AUTHENTICATION FUNCTIONS
-// ============================================================
-
-/**
- * Creates a unique user with strict 10-digit phone and RFC email validation.
- */
-function createUser({ name, email, phone, password }, context = {}) {
+async function createUser({ name, email, phone, password }, context = {}) {
+  await ensureSeeded();
   const ip = context.ip || '127.0.0.1';
   const userAgent = context.userAgent || 'Unknown';
+  const store = getStore();
 
-  if (!name || !name.trim()) {
-    return { success: false, error: 'Full name is required.' };
-  }
-  if (!email || !email.trim()) {
-    return { success: false, error: 'Email address is required.' };
-  }
+  if (!name || !name.trim()) return { success: false, error: 'Full name is required.' };
+  if (!email || !email.trim()) return { success: false, error: 'Email address is required.' };
   if (!isValidEmail(email)) {
     return { success: false, error: 'Please enter a valid email address (e.g. name@example.com).' };
   }
-
-  // Strict 10-digit phone requirement
-  if (!phone || !phone.trim()) {
-    return { success: false, error: '10-digit phone number is required.' };
-  }
+  if (!phone || !phone.trim()) return { success: false, error: '10-digit phone number is required.' };
   const cleanPhone = normalizePhoneNumber(phone);
   if (!cleanPhone) {
     return { success: false, error: 'Please enter a valid 10-digit mobile number (e.g. 9876543210).' };
   }
-
   if (!password || password.trim().length < 4) {
     return { success: false, error: 'Password must be at least 4 characters long.' };
   }
 
-  // Check for security risks in extreme conditions
   const security = assessSecurityRisk(`${name} ${email} ${phone}`, password);
   if (security.isSuspicious) {
-    logLoginEvent({
+    await logLoginEvent({
       userId: null,
       identifier: email.trim().toLowerCase(),
       method: 'register',
@@ -541,70 +641,58 @@ function createUser({ name, email, phone, password }, context = {}) {
   }
 
   const cleanEmail = email.trim().toLowerCase();
-
-  // Check unique email
-  const existingEmail = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
+  const existingEmail = await store.findUserByEmail(cleanEmail);
   if (existingEmail) {
     return { success: false, error: 'An account with this email already exists. Please sign in.' };
   }
 
-  // Check unique 10-digit phone
-  const existingPhone = db.prepare('SELECT id FROM users WHERE phone = ?').get(cleanPhone);
+  const existingPhone = await store.findUserByPhone(cleanPhone);
   if (existingPhone) {
     return { success: false, error: 'An account with this 10-digit phone number already exists.' };
   }
 
   const id = 'u' + Date.now();
-  const avatar = name.trim().split(' ').map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'U';
+  const avatar = name.trim().split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'U';
   const joinDate = new Date().toISOString().split('T')[0];
   const now = new Date().toISOString();
   const passwordHash = hashPassword(password.trim());
 
-  const stats = JSON.stringify({
-    interviewsCompleted: 0,
-    avgScore: 0,
-    hoursPracticed: '0h',
-    streakDays: 1,
-    topRole: 'Software Engineer',
-    topDifficulty: 'Beginner'
-  });
-  const skills = JSON.stringify([]);
-  const preferences = JSON.stringify({
-    defaultRole: 'Software Engineer',
-    defaultDifficulty: 'Beginner',
-    cameraDefault: true,
-    micDefault: true,
-    emailAlerts: true,
-    weeklyReport: false,
-    darkMode: false
-  });
-
-  const insert = db.prepare(`
-    INSERT INTO users (id, name, email, phone, password_hash, avatar, title, bio, role, join_date, stats, skills, preferences, login_count, last_login_at, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-  `);
-
-  insert.run(
+  await store.insertUser({
     id,
-    name.trim(),
-    cleanEmail,
-    cleanPhone,
-    passwordHash,
+    name: name.trim(),
+    email: cleanEmail,
+    phone: cleanPhone,
+    password_hash: passwordHash,
     avatar,
-    'Software Engineer',
-    '',
-    'user',
-    joinDate,
-    stats,
-    skills,
-    preferences,
-    now,
-    now,
-    now
-  );
+    title: 'Software Engineer',
+    bio: '',
+    role: 'user',
+    join_date: joinDate,
+    stats: {
+      interviewsCompleted: 0,
+      avgScore: 0,
+      hoursPracticed: '0h',
+      streakDays: 1,
+      topRole: 'Software Engineer',
+      topDifficulty: 'Beginner'
+    },
+    skills: [],
+    preferences: {
+      defaultRole: 'Software Engineer',
+      defaultDifficulty: 'Beginner',
+      cameraDefault: true,
+      micDefault: true,
+      emailAlerts: true,
+      weeklyReport: false,
+      darkMode: false
+    },
+    login_count: 1,
+    last_login_at: now,
+    created_at: now,
+    updated_at: now
+  });
 
-  // Store registration login event
-  logLoginEvent({
+  await logLoginEvent({
     userId: id,
     identifier: cleanEmail,
     method: 'register',
@@ -615,30 +703,24 @@ function createUser({ name, email, phone, password }, context = {}) {
     riskReason: 'Account created'
   });
 
-  const newUser = getUserByEmail(cleanEmail);
+  const newUser = await getUserByEmail(cleanEmail);
   return { success: true, user: newUser };
 }
 
-/**
- * Verifies email and password, logs every login in SQLite, and protects against extreme conditions.
- */
-function verifyLogin(email, password, context = {}) {
+async function verifyLogin(email, password, context = {}) {
+  await ensureSeeded();
   const ip = context.ip || '127.0.0.1';
   const userAgent = context.userAgent || 'Unknown';
+  const store = getStore();
 
-  if (!email || !email.trim()) {
-    return { success: false, error: 'Please enter your email address.' };
-  }
-  if (!password || !password.trim()) {
-    return { success: false, error: 'Please enter your password.' };
-  }
+  if (!email || !email.trim()) return { success: false, error: 'Please enter your email address.' };
+  if (!password || !password.trim()) return { success: false, error: 'Please enter your password.' };
 
   const cleanEmail = email.trim().toLowerCase();
 
-  // Rate-limiting check
-  const rateLimit = checkRateLimit(cleanEmail);
+  const rateLimit = await checkRateLimit(cleanEmail);
   if (!rateLimit.allowed) {
-    logLoginEvent({
+    await logLoginEvent({
       userId: null,
       identifier: cleanEmail,
       method: 'password',
@@ -651,10 +733,9 @@ function verifyLogin(email, password, context = {}) {
     return { success: false, error: rateLimit.error };
   }
 
-  // Extreme condition security check
   const security = assessSecurityRisk(cleanEmail, password);
   if (security.isSuspicious) {
-    logLoginEvent({
+    await logLoginEvent({
       userId: null,
       identifier: cleanEmail,
       method: 'password',
@@ -667,9 +748,8 @@ function verifyLogin(email, password, context = {}) {
     return { success: false, error: 'Invalid or malformed characters detected in login request.' };
   }
 
-  // Strict email validation
   if (!isValidEmail(cleanEmail)) {
-    logLoginEvent({
+    await logLoginEvent({
       userId: null,
       identifier: cleanEmail,
       method: 'password',
@@ -682,9 +762,9 @@ function verifyLogin(email, password, context = {}) {
     return { success: false, error: 'Please enter a valid email address (e.g. name@example.com).' };
   }
 
-  const row = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+  const row = await store.findUserByEmail(cleanEmail);
   if (!row) {
-    logLoginEvent({
+    await logLoginEvent({
       userId: null,
       identifier: cleanEmail,
       method: 'password',
@@ -699,7 +779,7 @@ function verifyLogin(email, password, context = {}) {
 
   const isValid = verifyPassword(password.trim(), row.password_hash);
   if (!isValid) {
-    logLoginEvent({
+    await logLoginEvent({
       userId: row.id,
       identifier: cleanEmail,
       method: 'password',
@@ -712,8 +792,7 @@ function verifyLogin(email, password, context = {}) {
     return { success: false, error: 'Incorrect password. Please try again.' };
   }
 
-  // Success: Log login event and update user login stats
-  logLoginEvent({
+  await logLoginEvent({
     userId: row.id,
     identifier: cleanEmail,
     method: 'password',
@@ -727,156 +806,114 @@ function verifyLogin(email, password, context = {}) {
   return { success: true, user: sanitizeUser(row) };
 }
 
-function updateUserPassword(email, newPassword, currentPassword = null) {
+async function updateUserPassword(email, newPassword, currentPassword = null, resetOtp = null) {
+  await ensureSeeded();
   if (!email || !email.trim()) return { success: false, error: 'Email is required.' };
-  if (!newPassword || newPassword.trim().length < 4) return { success: false, error: 'Password must be at least 4 characters.' };
+  if (!newPassword || newPassword.trim().length < 4) {
+    return { success: false, error: 'Password must be at least 4 characters.' };
+  }
 
+  const store = getStore();
   const cleanEmail = email.trim().toLowerCase();
-  const row = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+  const row = await store.findUserByEmail(cleanEmail);
   if (!row) return { success: false, error: 'Account not found.' };
 
-  if (currentPassword !== null && currentPassword !== undefined && currentPassword !== '') {
+  if (resetOtp) {
+    const otpKey = `email:${cleanEmail}`;
+    const otpRow = await store.getOtp(otpKey);
+    if (!otpRow || Date.now() > otpRow.expires_at || otpRow.otp !== String(resetOtp).trim()) {
+      return { success: false, error: 'Invalid or expired password reset OTP.' };
+    }
+    await store.deleteOtp(otpKey);
+  } else if (currentPassword !== null && currentPassword !== undefined && currentPassword !== '') {
     const isValid = verifyPassword(currentPassword, row.password_hash);
     if (!isValid) {
       return { success: false, error: 'Current password is incorrect.' };
     }
+  } else {
+    return { success: false, error: 'Current password or valid reset OTP is required.' };
   }
 
   const newHash = hashPassword(newPassword.trim());
   const now = new Date().toISOString();
-  db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE email = ?').run(newHash, now, cleanEmail);
+  await store.updateUserByEmail(cleanEmail, { password_hash: newHash, updated_at: now });
 
   return { success: true };
 }
 
-function updateUserProfile(user) {
+async function saveEmailResetOTP(email) {
+  await ensureSeeded();
+  if (!email || !isValidEmail(email)) return { success: false, error: 'Valid email is required.' };
+  const cleanEmail = email.trim().toLowerCase();
+  const row = await getStore().findUserByEmail(cleanEmail);
+  if (!row) return { success: false, error: 'Account not found with this email.' };
+
+  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  const expiresAt = Date.now() + 5 * 60 * 1000;
+  await getStore().upsertOtp(`email:${cleanEmail}`, otp, expiresAt);
+  return { success: true, otp, user: sanitizeUser(row) };
+}
+
+async function updateUserProfile(user) {
+  await ensureSeeded();
   if (!user || !user.email) return { success: false, error: 'User email is required.' };
+  const store = getStore();
   const cleanEmail = user.email.trim().toLowerCase();
-  const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+  const existing = await store.findUserByEmail(cleanEmail);
   if (!existing) return { success: false, error: 'User not found in database.' };
 
-  const name = user.name || existing.name;
   let phone = existing.phone;
   if (user.phone !== undefined && user.phone !== null && user.phone !== '') {
     const normPhone = normalizePhoneNumber(user.phone);
     if (normPhone) phone = normPhone;
   }
 
-  const title = user.title !== undefined ? user.title : existing.title;
-  const bio = user.bio !== undefined ? user.bio : existing.bio;
-  const avatar = user.avatar || existing.avatar;
-  const stats = typeof user.stats === 'object' ? JSON.stringify(user.stats) : (user.stats || existing.stats);
-  const skills = typeof user.skills === 'object' ? JSON.stringify(user.skills) : (user.skills || existing.skills);
-  const preferences = typeof user.preferences === 'object' ? JSON.stringify(user.preferences) : (user.preferences || existing.preferences);
-  
-  const location = user.location !== undefined ? user.location : (existing.location || '');
-  const linkedin = user.linkedin !== undefined ? user.linkedin : (existing.linkedin || '');
-  const github = user.github !== undefined ? user.github : (existing.github || '');
-  const portfolio = user.portfolio !== undefined ? user.portfolio : (existing.portfolio || '');
-  const experience_level = user.experience_level !== undefined ? user.experience_level : (existing.experience_level || '');
-  const years_exp = user.years_exp !== undefined ? user.years_exp : (existing.years_exp || '');
-  const current_company = user.current_company !== undefined ? user.current_company : (existing.current_company || '');
-  const education = user.education !== undefined ? (typeof user.education === 'object' ? JSON.stringify(user.education) : user.education) : (existing.education || '');
-  const certifications = user.certifications !== undefined ? (typeof user.certifications === 'object' ? JSON.stringify(user.certifications) : user.certifications) : (existing.certifications || '');
-  const target_role = user.target_role !== undefined ? user.target_role : (existing.target_role || '');
+  const updates = {
+    name: user.name || existing.name,
+    phone: phone || null,
+    title: user.title !== undefined ? user.title : existing.title,
+    bio: user.bio !== undefined ? user.bio : existing.bio,
+    avatar: user.avatar || existing.avatar,
+    stats: user.stats !== undefined ? user.stats : existing.stats,
+    skills: user.skills !== undefined ? user.skills : existing.skills,
+    preferences: user.preferences !== undefined ? user.preferences : existing.preferences,
+    location: user.location !== undefined ? user.location : (existing.location || ''),
+    linkedin: user.linkedin !== undefined ? user.linkedin : (existing.linkedin || ''),
+    github: user.github !== undefined ? user.github : (existing.github || ''),
+    portfolio: user.portfolio !== undefined ? user.portfolio : (existing.portfolio || ''),
+    experience_level: user.experience_level !== undefined ? user.experience_level : (existing.experience_level || ''),
+    years_exp: user.years_exp !== undefined ? user.years_exp : (existing.years_exp || ''),
+    current_company: user.current_company !== undefined ? user.current_company : (existing.current_company || ''),
+    education: user.education !== undefined ? (typeof user.education === 'object' ? JSON.stringify(user.education) : user.education) : (existing.education || ''),
+    certifications: user.certifications !== undefined ? (typeof user.certifications === 'object' ? JSON.stringify(user.certifications) : user.certifications) : (existing.certifications || ''),
+    target_role: user.target_role !== undefined ? user.target_role : (existing.target_role || ''),
+    updated_at: new Date().toISOString()
+  };
 
-  const now = new Date().toISOString();
-
-  db.prepare(`
-    UPDATE users SET 
-      name = ?, phone = ?, title = ?, bio = ?, avatar = ?, stats = ?, skills = ?, preferences = ?,
-      location = ?, linkedin = ?, github = ?, portfolio = ?, experience_level = ?, years_exp = ?, current_company = ?, education = ?, certifications = ?, target_role = ?,
-      updated_at = ?
-    WHERE email = ?
-  `).run(
-    name, phone, title, bio, avatar, stats, skills, preferences,
-    location, linkedin, github, portfolio, experience_level, years_exp, current_company, education, certifications, target_role,
-    now, cleanEmail
-  );
-
-  return { success: true, user: getUserByEmail(cleanEmail) };
+  await store.updateUserByEmail(cleanEmail, updates);
+  const updated = await getUserByEmail(cleanEmail);
+  return { success: true, user: updated };
 }
 
-/**
- * OTP Request enforcing strictly 10 digits.
- */
-function saveOTP(phone) {
+async function saveOTP(phone) {
+  await ensureSeeded();
   const cleanPhone = normalizePhoneNumber(phone);
   if (!cleanPhone) {
     return { success: false, error: 'Please enter a valid 10-digit phone number (e.g., 9876543210).' };
   }
-
   const otp = Math.floor(100000 + Math.random() * 900000).toString();
-  const expiresAt = Date.now() + 5 * 60 * 1000; // 5 mins
-  db.prepare('INSERT OR REPLACE INTO otps (phone, otp, expires_at) VALUES (?, ?, ?)').run(cleanPhone, otp, expiresAt);
-  
+  const expiresAt = Date.now() + 5 * 60 * 1000;
+  await getStore().upsertOtp(cleanPhone, otp, expiresAt);
   return { success: true, otp, phone: cleanPhone };
 }
 
-/**
- * OTP Verify enforcing 10-digit phone and logging login into database.
- */
-function verifyOTP(phone, enteredOtp, context = {}) {
+async function loginOrCreatePhoneUser(cleanPhone, context = {}) {
+  await ensureSeeded();
   const ip = context.ip || '127.0.0.1';
   const userAgent = context.userAgent || 'Unknown';
+  const store = getStore();
 
-  const cleanPhone = normalizePhoneNumber(phone);
-  if (!cleanPhone) {
-    return { success: false, error: 'Please enter a valid 10-digit phone number.' };
-  }
-  if (!enteredOtp || !enteredOtp.trim()) {
-    return { success: false, error: 'Please enter the 6-digit OTP code.' };
-  }
-
-  const row = db.prepare('SELECT * FROM otps WHERE phone = ?').get(cleanPhone);
-  if (!row) {
-    logLoginEvent({
-      userId: null,
-      identifier: cleanPhone,
-      method: 'phone_otp',
-      status: 'failed_no_otp_requested',
-      ip,
-      userAgent,
-      riskScore: 25,
-      riskReason: 'No OTP requested for phone'
-    });
-    return { success: false, error: 'No OTP requested for this phone number. Please request a new code.' };
-  }
-
-  if (Date.now() > row.expires_at) {
-    db.prepare('DELETE FROM otps WHERE phone = ?').run(cleanPhone);
-    logLoginEvent({
-      userId: null,
-      identifier: cleanPhone,
-      method: 'phone_otp',
-      status: 'failed_otp_expired',
-      ip,
-      userAgent,
-      riskScore: 10,
-      riskReason: 'OTP expired'
-    });
-    return { success: false, error: 'OTP has expired. Please request a new code.' };
-  }
-
-  if (row.otp !== enteredOtp.trim()) {
-    logLoginEvent({
-      userId: null,
-      identifier: cleanPhone,
-      method: 'phone_otp',
-      status: 'failed_incorrect_otp',
-      ip,
-      userAgent,
-      riskScore: 30,
-      riskReason: 'Incorrect OTP'
-    });
-    return { success: false, error: 'Invalid OTP code. Please check and try again.' };
-  }
-
-  // Clear OTP
-  db.prepare('DELETE FROM otps WHERE phone = ?').run(cleanPhone);
-
-  // Find or create unique user for this 10-digit phone
-  let user = db.prepare('SELECT * FROM users WHERE phone = ?').get(cleanPhone);
+  let user = await store.findUserByPhone(cleanPhone);
   if (!user) {
     const id = 'u' + Date.now();
     const name = 'User ' + cleanPhone.slice(-4);
@@ -885,15 +922,29 @@ function verifyOTP(phone, enteredOtp, context = {}) {
     const joinDate = new Date().toISOString().split('T')[0];
     const now = new Date().toISOString();
 
-    db.prepare(`
-      INSERT INTO users (id, name, email, phone, password_hash, avatar, title, bio, role, join_date, stats, skills, preferences, login_count, last_login_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-    `).run(id, name, email, cleanPhone, dummyHash, 'U', 'New Member', '', 'user', joinDate, '{}', '[]', '{}', now, now, now);
-    user = db.prepare('SELECT * FROM users WHERE phone = ?').get(cleanPhone);
+    await store.insertUser({
+      id,
+      name,
+      email,
+      phone: cleanPhone,
+      password_hash: dummyHash,
+      avatar: 'U',
+      title: 'New Member',
+      bio: '',
+      role: 'user',
+      join_date: joinDate,
+      stats: {},
+      skills: [],
+      preferences: {},
+      login_count: 1,
+      last_login_at: now,
+      created_at: now,
+      updated_at: now
+    });
+    user = await store.findUserByPhone(cleanPhone);
   }
 
-  // Log successful login
-  logLoginEvent({
+  await logLoginEvent({
     userId: user.id,
     identifier: cleanPhone,
     method: 'phone_otp',
@@ -907,13 +958,79 @@ function verifyOTP(phone, enteredOtp, context = {}) {
   return { success: true, user: sanitizeUser(user) };
 }
 
-/**
- * Google Login with email validation and login history tracking.
- */
-function googleLogin(email, context = {}) {
+async function verifyOTP(phone, enteredOtp, context = {}) {
+  await ensureSeeded();
   const ip = context.ip || '127.0.0.1';
   const userAgent = context.userAgent || 'Unknown';
+  const store = getStore();
 
+  const cleanPhone = normalizePhoneNumber(phone);
+  if (!cleanPhone) {
+    return { success: false, error: 'Please enter a valid 10-digit phone number.' };
+  }
+  if (!enteredOtp || !enteredOtp.trim()) {
+    return { success: false, error: 'Please enter the 6-digit OTP code.' };
+  }
+
+  const row = await store.getOtp(cleanPhone);
+  if (!row) {
+    await logLoginEvent({
+      userId: null,
+      identifier: cleanPhone,
+      method: 'phone_otp',
+      status: 'failed_no_otp_requested',
+      ip,
+      userAgent,
+      riskScore: 25,
+      riskReason: 'No OTP requested for phone'
+    });
+    return { success: false, error: 'No OTP requested for this phone number. Please request a new code.' };
+  }
+
+  if (Date.now() > Number(row.expires_at)) {
+    await store.deleteOtp(cleanPhone);
+    await logLoginEvent({
+      userId: null,
+      identifier: cleanPhone,
+      method: 'phone_otp',
+      status: 'failed_otp_expired',
+      ip,
+      userAgent,
+      riskScore: 10,
+      riskReason: 'OTP expired'
+    });
+    return { success: false, error: 'OTP has expired. Please request a new code.' };
+  }
+
+  if (row.otp !== enteredOtp.trim()) {
+    await logLoginEvent({
+      userId: null,
+      identifier: cleanPhone,
+      method: 'phone_otp',
+      status: 'failed_incorrect_otp',
+      ip,
+      userAgent,
+      riskScore: 30,
+      riskReason: 'Incorrect OTP'
+    });
+    return { success: false, error: 'Invalid OTP code. Please check and try again.' };
+  }
+
+  await store.deleteOtp(cleanPhone);
+  return loginOrCreatePhoneUser(cleanPhone, context);
+}
+
+async function googleLogin(emailOrProfile, context = {}) {
+  await ensureSeeded();
+  const ip = context.ip || '127.0.0.1';
+  const userAgent = context.userAgent || 'Unknown';
+  const store = getStore();
+
+  const profile = typeof emailOrProfile === 'object' && emailOrProfile !== null
+    ? emailOrProfile
+    : { email: emailOrProfile };
+
+  const email = profile.email;
   if (!email || !email.trim()) return { success: false, error: 'Email is required.' };
   const cleanEmail = email.trim().toLowerCase();
 
@@ -921,24 +1038,54 @@ function googleLogin(email, context = {}) {
     return { success: false, error: 'Please enter a valid Google email address.' };
   }
 
-  let user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+  let user = await store.findUserByEmail(cleanEmail);
   if (!user) {
-    const namePart = cleanEmail.split('@')[0];
-    const name = namePart.charAt(0).toUpperCase() + namePart.slice(1);
+    const fallbackName = cleanEmail.split('@')[0];
+    const displayName = (profile.name && profile.name.trim()) || (fallbackName.charAt(0).toUpperCase() + fallbackName.slice(1));
+    const avatar = displayName.split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'G';
     const id = 'u' + Date.now();
     const dummyHash = hashPassword(crypto.randomBytes(16).toString('hex'));
     const joinDate = new Date().toISOString().split('T')[0];
     const now = new Date().toISOString();
 
-    db.prepare(`
-      INSERT INTO users (id, name, email, phone, password_hash, avatar, title, bio, role, join_date, stats, skills, preferences, login_count, last_login_at, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
-    `).run(id, name, cleanEmail, '', dummyHash, name.slice(0, 2).toUpperCase(), 'New Member', '', 'user', joinDate, '{}', '[]', '{}', now, now, now);
-    user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+    await store.insertUser({
+      id,
+      name: displayName,
+      email: cleanEmail,
+      phone: null,
+      password_hash: dummyHash,
+      avatar,
+      title: 'Software Engineer',
+      bio: '',
+      role: 'user',
+      join_date: joinDate,
+      stats: {
+        interviewsCompleted: 0,
+        avgScore: 0,
+        hoursPracticed: '0h',
+        streakDays: 1,
+        topRole: 'Software Engineer',
+        topDifficulty: 'Beginner'
+      },
+      skills: [],
+      preferences: {
+        defaultRole: 'Software Engineer',
+        defaultDifficulty: 'Beginner',
+        cameraDefault: true,
+        micDefault: true,
+        emailAlerts: true,
+        weeklyReport: false,
+        darkMode: false
+      },
+      login_count: 1,
+      last_login_at: now,
+      created_at: now,
+      updated_at: now
+    });
+    user = await store.findUserByEmail(cleanEmail);
   }
 
-  // Log Google Login
-  logLoginEvent({
+  await logLoginEvent({
     userId: user.id,
     identifier: cleanEmail,
     method: 'google',
@@ -946,33 +1093,23 @@ function googleLogin(email, context = {}) {
     ip,
     userAgent,
     riskScore: 0,
-    riskReason: 'Google OAuth mock login'
+    riskReason: profile.verified ? 'Google OAuth verified' : 'Google login'
   });
 
   return { success: true, user: sanitizeUser(user) };
 }
 
-function getLoginAudit(identifier = null, limit = 20) {
-  if (identifier) {
-    const clean = identifier.trim().toLowerCase();
-    return db.prepare('SELECT * FROM login_history WHERE identifier = ? ORDER BY timestamp DESC LIMIT ?').all(clean, limit);
-  }
-  return db.prepare('SELECT * FROM login_history ORDER BY timestamp DESC LIMIT ?').all(limit);
+async function getLoginAudit(identifier = null, limit = 20) {
+  const clean = identifier ? identifier.trim().toLowerCase() : null;
+  return getStore().listLoginHistory(clean, limit);
 }
 
-function getSystemAuthStats() {
-  const usersRow = db.prepare('SELECT COUNT(*) as unique_users FROM users').get();
-  const loginsRow = db.prepare("SELECT COUNT(*) as total_logins FROM login_history WHERE status = 'success'").get();
-  const failedRow = db.prepare("SELECT COUNT(*) as failed_attempts FROM login_history WHERE status != 'success'").get();
-  return {
-    uniqueUsers: usersRow ? usersRow.unique_users : 0,
-    totalLogins: loginsRow ? loginsRow.total_logins : 0,
-    failedAttempts: failedRow ? failedRow.failed_attempts : 0
-  };
+async function getSystemAuthStats() {
+  return getStore().getAuthStats();
 }
 
 module.exports = {
-  db,
+  isUsingSupabase,
   isValidEmail,
   normalizePhoneNumber,
   assessSecurityRisk,
@@ -985,9 +1122,11 @@ module.exports = {
   createUser,
   verifyLogin,
   updateUserPassword,
+  saveEmailResetOTP,
   updateUserProfile,
   saveOTP,
   verifyOTP,
+  loginOrCreatePhoneUser,
   googleLogin,
   logLoginEvent,
   getLoginAudit,

@@ -1,5 +1,5 @@
 // ============================================================
-// MOCK DATA — AI Interview Simulation
+// MOCK DATA — agnes.ai
 // ============================================================
 
 const MOCK_USER = {
@@ -291,19 +291,17 @@ async function doLogin(email, password) {
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success && data.user) {
       sessionStorage.setItem('ai_user', JSON.stringify(data.user));
-      // Sync local storage cache
       const users = getDbUsers();
       const idx = users.findIndex(u => u.email.toLowerCase() === cleanEmail.toLowerCase());
       if (idx !== -1) {
         users[idx] = { ...users[idx], ...data.user };
       } else {
-        users.push({ ...data.user, password: cleanPass });
+        users.push(data.user);
       }
       saveDbUsers(users);
       return { success: true, user: data.user };
-    } else if (data.error) {
-      return { success: false, error: data.error };
     }
+    return { success: false, error: data.error || 'Login failed. Please check credentials.' };
   } catch (netErr) {
     console.warn('Backend server not reachable, using local storage database fallback:', netErr);
   }
@@ -367,12 +365,11 @@ async function doRegister(name, email, phone, password) {
     if (res.ok && data.success && data.user) {
       sessionStorage.setItem('ai_user', JSON.stringify(data.user));
       const users = getDbUsers();
-      users.push({ ...data.user, password: cleanPass });
+      users.push(data.user);
       saveDbUsers(users);
       return { success: true, user: data.user };
-    } else if (data.error) {
-      return { success: false, error: data.error };
     }
+    return { success: false, error: data.error || 'Registration failed.' };
   } catch (netErr) {
     console.warn('Backend server not reachable, saving to local database fallback:', netErr);
   }
@@ -422,34 +419,42 @@ async function doRegister(name, email, phone, password) {
   return { success: true, user: newUser };
 }
 
-async function doGoogleLogin(email) {
-  if (!email || !email.trim()) return { success: false, error: 'Google login cancelled.' };
-  const cleanEmail = email.trim();
+async function doGoogleLogin(credentialOrEmail, isIdToken = false) {
+  if (!credentialOrEmail || !String(credentialOrEmail).trim()) {
+    return { success: false, error: 'Google login cancelled.' };
+  }
+  const value = String(credentialOrEmail).trim();
 
   try {
+    const payload = isIdToken ? { idToken: value } : { email: value };
     const res = await fetch('/api/auth/google-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: cleanEmail })
+      body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success && data.user) {
       sessionStorage.setItem('ai_user', JSON.stringify(data.user));
       return { success: true, user: data.user };
     }
+    return { success: false, error: data.error || 'Google sign-in failed.' };
   } catch (e) {
     console.warn('Backend not reachable for Google login, using local fallback:', e);
   }
-  
+
+  if (isIdToken) {
+    return { success: false, error: 'Cannot verify Google sign-in while server is unreachable.' };
+  }
+
   const users = getDbUsers();
-  let user = users.find(u => u.email.toLowerCase() === cleanEmail.toLowerCase());
-  
+  let user = users.find(u => u.email.toLowerCase() === value.toLowerCase());
+
   if (!user) {
-    const namePart = cleanEmail.split('@')[0];
+    const namePart = value.split('@')[0];
     user = {
       id: 'u' + Date.now(),
       name: namePart.charAt(0).toUpperCase() + namePart.slice(1),
-      email: cleanEmail,
+      email: value,
       password: 'GOOGLE_OAUTH_NO_PASSWORD',
       avatar: namePart.slice(0, 2).toUpperCase(),
       joinDate: new Date().toISOString().split('T')[0],
@@ -459,7 +464,7 @@ async function doGoogleLogin(email) {
     users.push(user);
     saveDbUsers(users);
   }
-  
+
   sessionStorage.setItem('ai_user', JSON.stringify(user));
   return { success: true, user };
 }
@@ -476,10 +481,9 @@ async function doForgotPassword(email) {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success) {
-      return { success: true, otp: data.otp, user: data.user };
-    } else if (data.error) {
-      return { success: false, error: data.error };
+      return { success: true, simulated: !!data.simulated, otp: data.otp, message: data.message, user: data.user };
     }
+    return { success: false, error: data.error || 'Could not initiate password reset.' };
   } catch (e) {
     console.warn('Backend not reachable for forgot password, using local fallback:', e);
   }
@@ -487,12 +491,12 @@ async function doForgotPassword(email) {
   const users = getDbUsers();
   const user = users.find(u => u.email.toLowerCase() === cleanEmail.toLowerCase());
   if (!user) return { success: false, error: 'Account not found with this email.' };
-  
+
   const otp = Math.floor(100000 + Math.random() * 900000).toString();
-  return { success: true, user: user, otp };
+  return { success: true, simulated: true, user: user, otp };
 }
 
-async function requestOTP(phone) {
+async function requestOTP(phone, countryCode = '+91') {
   if (!phone || !phone.trim()) return { success: false, error: 'Please enter your 10-digit mobile number.' };
   const cleanPhone = normalizePhoneNumber(phone);
   if (!cleanPhone) {
@@ -503,24 +507,30 @@ async function requestOTP(phone) {
     const res = await fetch('/api/auth/otp-request', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: cleanPhone })
+      body: JSON.stringify({ phone: cleanPhone, countryCode })
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success) {
-      return { success: true, otp: data.otp, phone: data.phone || cleanPhone };
-    } else if (data.error) {
-      return { success: false, error: data.error };
+      return {
+        success: true,
+        simulated: !!data.simulated,
+        otp: data.otp,
+        phone: data.phone || cleanPhone,
+        countryCode: data.countryCode || countryCode,
+        message: data.message
+      };
     }
+    return { success: false, error: data.error || 'Failed to send OTP.' };
   } catch (e) {
     console.warn('Backend not reachable for OTP request, using local fallback:', e);
   }
-  
+
   const otp = Math.floor(100000 + Math.random() * 900000).toString();
   sessionStorage.setItem('ai_mock_otp', JSON.stringify({ phone: cleanPhone, otp }));
-  return { success: true, otp, phone: cleanPhone };
+  return { success: true, simulated: true, otp, phone: cleanPhone, countryCode };
 }
 
-async function verifyOTP(phone, enteredOtp) {
+async function verifyOTP(phone, enteredOtp, countryCode = '+91') {
   if (!phone || !enteredOtp) return { success: false, error: 'Phone number and 6-digit OTP code are required.' };
   const cleanPhone = normalizePhoneNumber(phone);
   if (!cleanPhone) {
@@ -532,15 +542,14 @@ async function verifyOTP(phone, enteredOtp) {
     const res = await fetch('/api/auth/otp-verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: cleanPhone, otp: cleanOtp })
+      body: JSON.stringify({ phone: cleanPhone, otp: cleanOtp, countryCode })
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success && data.user) {
       sessionStorage.setItem('ai_user', JSON.stringify(data.user));
       return { success: true, user: data.user };
-    } else if (data.error) {
-      return { success: false, error: data.error };
     }
+    return { success: false, error: data.error || 'Invalid OTP code.' };
   } catch (e) {
     console.warn('Backend not reachable for OTP verify, using local fallback:', e);
   }
@@ -552,10 +561,10 @@ async function verifyOTP(phone, enteredOtp) {
   if (data.otp !== cleanOtp) {
     return { success: false, error: 'Invalid OTP code. Please check and try again.' };
   }
-  
+
   const users = getDbUsers();
   let user = users.find(u => u.phone === cleanPhone);
-  
+
   if (!user) {
     user = {
       id: 'u' + Date.now(),
@@ -571,13 +580,13 @@ async function verifyOTP(phone, enteredOtp) {
     users.push(user);
     saveDbUsers(users);
   }
-  
+
   sessionStorage.setItem('ai_user', JSON.stringify(user));
   sessionStorage.removeItem('ai_mock_otp');
   return { success: true, user };
 }
 
-async function updatePassword(email, newPassword, currentPassword = null) {
+async function updatePassword(email, newPassword, currentPassword = null, resetOtp = null) {
   if (!email || !email.trim()) return { success: false, error: 'Email is required.' };
   if (!newPassword || newPassword.trim().length < 4) return { success: false, error: 'Password must be at least 4 characters long.' };
   const cleanEmail = email.trim();
@@ -587,7 +596,7 @@ async function updatePassword(email, newPassword, currentPassword = null) {
     const res = await fetch('/api/auth/update-password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: cleanEmail, newPassword: cleanNew, currentPassword })
+      body: JSON.stringify({ email: cleanEmail, newPassword: cleanNew, currentPassword, resetOtp })
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.success) {
@@ -598,9 +607,8 @@ async function updatePassword(email, newPassword, currentPassword = null) {
         saveDbUsers(users);
       }
       return { success: true };
-    } else if (data.error) {
-      return { success: false, error: data.error };
     }
+    return { success: false, error: data.error || 'Could not update password.' };
   } catch (e) {
     console.warn('Backend not reachable for password update, using local fallback:', e);
   }
@@ -612,7 +620,7 @@ async function updatePassword(email, newPassword, currentPassword = null) {
   if (currentPassword && users[userIndex].password && users[userIndex].password !== currentPassword) {
     return { success: false, error: 'Current password is incorrect.' };
   }
-  
+
   users[userIndex].password = cleanNew;
   saveDbUsers(users);
   return { success: true };

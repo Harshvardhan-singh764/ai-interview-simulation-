@@ -1,7 +1,7 @@
 {
-  "name": "ai-interview-simulation",
+  "name": "agnes.ai",
   "version": "1.0.0",
-  "description": "AI Interview Simulation Web App",
+  "description": "agnes.ai Web App",
   "main": "server.js",
   "engines": {
     "node": ">=20.0.0"

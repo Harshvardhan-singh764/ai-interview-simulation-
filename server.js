@@ -1,5 +1,5 @@
 // ============================================================
-// AI Interview Simulation — Node.js Server & SQLite Database
+// agnes.ai — Node.js Server & SQLite Database
 // ============================================================
 const http = require('http');
 const fs = require('fs');
@@ -97,12 +97,33 @@ async function handleRequest(req, res) {
   const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
   const clientUserAgent = req.headers['user-agent'] || 'Unknown';
   const reqContext = { ip: clientIp, userAgent: clientUserAgent };
+  const hostHeader = String(req.headers.host || '');
+  const isLocalhost = !process.env.VERCEL && /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(hostHeader);
+  const allowDemoAuth = isLocalhost || process.env.ALLOW_DEMO_AUTH === 'true';
+
+  const hasGoogleOAuth = !!process.env.GOOGLE_CLIENT_ID;
+  const hasTwilioVerify = !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
+  const hasTwilioSms = !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE_NUMBER);
+  const hasResend = !!process.env.RESEND_API_KEY;
+
+  // 0. Public Auth Config Endpoint (Exposes non-secret client configuration)
+  if (urlPath === '/api/auth/config' && req.method === 'GET') {
+    sendJson(res, 200, {
+      googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+      googleEnabled: hasGoogleOAuth,
+      smsEnabled: hasTwilioVerify || hasTwilioSms,
+      emailResetEnabled: hasResend,
+      dbMode: db.isUsingSupabase() ? 'supabase' : 'sqlite',
+      allowDemoAuth
+    });
+    return;
+  }
 
   // 1. Login Endpoint
   if (urlPath === '/api/auth/login' && req.method === 'POST') {
     try {
       const { email, password } = await parseBody(req);
-      const result = db.verifyLogin(email, password, reqContext);
+      const result = await db.verifyLogin(email, password, reqContext);
       if (result.success) {
         sendJson(res, 200, result);
       } else {
@@ -119,7 +140,7 @@ async function handleRequest(req, res) {
   if (urlPath === '/api/auth/register' && req.method === 'POST') {
     try {
       const { name, email, phone, password } = await parseBody(req);
-      const result = db.createUser({ name, email, phone, password }, reqContext);
+      const result = await db.createUser({ name, email, phone, password }, reqContext);
       if (result.success) {
         sendJson(res, 201, result);
       } else {
@@ -132,11 +153,11 @@ async function handleRequest(req, res) {
     return;
   }
 
-  // 3. Update Password Endpoint
+  // 3. Update Password Endpoint (Requires currentPassword OR server-verified resetOtp)
   if (urlPath === '/api/auth/update-password' && req.method === 'POST') {
     try {
-      const { email, newPassword, currentPassword } = await parseBody(req);
-      const result = db.updateUserPassword(email, newPassword, currentPassword);
+      const { email, newPassword, currentPassword, resetOtp } = await parseBody(req);
+      const result = await db.updateUserPassword(email, newPassword, currentPassword, resetOtp);
       if (result.success) {
         sendJson(res, 200, result);
       } else {
@@ -153,7 +174,7 @@ async function handleRequest(req, res) {
   if (urlPath === '/api/auth/update-profile' && req.method === 'POST') {
     try {
       const userObj = await parseBody(req);
-      const result = db.updateUserProfile(userObj);
+      const result = await db.updateUserProfile(userObj);
       if (result.success) {
         sendJson(res, 200, result);
       } else {
@@ -166,16 +187,93 @@ async function handleRequest(req, res) {
     return;
   }
 
-  // 5. OTP Request Endpoint (10-Digit Mobile Phone Enforcement)
+  // 5. OTP Request Endpoint (Twilio Verify / Twilio Programmable SMS + Local Dev Fallback)
   if (urlPath === '/api/auth/otp-request' && req.method === 'POST') {
     try {
-      const { phone } = await parseBody(req);
-      const result = db.saveOTP(phone);
+      const { phone, countryCode } = await parseBody(req);
+      const cleanPhone = db.normalizePhoneNumber(phone);
+      if (!cleanPhone) {
+        sendJson(res, 400, { success: false, error: 'Please enter a valid 10-digit phone number (e.g., 9876543210).' });
+        return;
+      }
+
+      const dialCode = (typeof countryCode === 'string' && /^\+\d{1,3}$/.test(countryCode.trim()))
+        ? countryCode.trim()
+        : (process.env.OTP_COUNTRY_CODE || '+91');
+      const e164Phone = `${dialCode}${cleanPhone}`;
+
+      if (hasTwilioVerify) {
+        const authHeader = 'Basic ' + Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
+        const form = new URLSearchParams({ To: e164Phone, Channel: 'sms' });
+        const twRes = await fetch(`https://verify.twilio.com/v2/Services/${process.env.TWILIO_VERIFY_SERVICE_SID}/Verifications`, {
+          method: 'POST',
+          headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString()
+        });
+        const twData = await twRes.json().catch(() => ({}));
+        if (!twRes.ok) {
+          console.error('Twilio Verify request error:', twData);
+          sendJson(res, 400, { success: false, error: twData.message || 'Failed to send SMS OTP via Twilio.' });
+          return;
+        }
+        sendJson(res, 200, {
+          success: true,
+          simulated: false,
+          phone: cleanPhone,
+          countryCode: dialCode,
+          message: `Verification code sent via SMS to ${e164Phone}`
+        });
+        return;
+      }
+
+      if (hasTwilioSms) {
+        const saved = await db.saveOTP(cleanPhone);
+        if (!saved.success) {
+          sendJson(res, 400, saved);
+          return;
+        }
+        const authHeader = 'Basic ' + Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
+        const form = new URLSearchParams({
+          To: e164Phone,
+          From: process.env.TWILIO_PHONE_NUMBER,
+          Body: `Your agnes.ai verification code is ${saved.otp}. Valid for 5 minutes.`
+        });
+        const twRes = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_ACCOUNT_SID}/Messages.json`, {
+          method: 'POST',
+          headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString()
+        });
+        const twData = await twRes.json().catch(() => ({}));
+        if (!twRes.ok) {
+          console.error('Twilio SMS error:', twData);
+          sendJson(res, 400, { success: false, error: twData.message || 'Failed to send SMS OTP via Twilio.' });
+          return;
+        }
+        sendJson(res, 200, {
+          success: true,
+          simulated: false,
+          phone: cleanPhone,
+          countryCode: dialCode,
+          message: `Verification code sent via SMS to ${e164Phone}`
+        });
+        return;
+      }
+
+      if (!allowDemoAuth) {
+        sendJson(res, 503, {
+          success: false,
+          error: 'SMS OTP is not configured on this deployment. Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID in Vercel Environment Variables.'
+        });
+        return;
+      }
+
+      const result = await db.saveOTP(cleanPhone);
       if (result.success) {
         sendJson(res, 200, {
           ...result,
           simulated: true,
-          message: `Verification code generated for +91 ${result.phone}`
+          countryCode: dialCode,
+          message: `Verification code generated for ${e164Phone}`
         });
       } else {
         sendJson(res, 400, result);
@@ -187,11 +285,53 @@ async function handleRequest(req, res) {
     return;
   }
 
-  // 6. OTP Verify Endpoint
+  // 6. OTP Verify Endpoint (Twilio Verify / DB OTP Check)
   if (urlPath === '/api/auth/otp-verify' && req.method === 'POST') {
     try {
-      const { phone, otp } = await parseBody(req);
-      const result = db.verifyOTP(phone, otp, reqContext);
+      const { phone, otp, countryCode } = await parseBody(req);
+      const cleanPhone = db.normalizePhoneNumber(phone);
+      if (!cleanPhone) {
+        sendJson(res, 400, { success: false, error: 'Please enter a valid 10-digit phone number.' });
+        return;
+      }
+      if (!otp || !String(otp).trim()) {
+        sendJson(res, 400, { success: false, error: 'Please enter the 6-digit OTP code.' });
+        return;
+      }
+
+      if (hasTwilioVerify) {
+        const dialCode = (typeof countryCode === 'string' && /^\+\d{1,3}$/.test(countryCode.trim()))
+          ? countryCode.trim()
+          : (process.env.OTP_COUNTRY_CODE || '+91');
+        const e164Phone = `${dialCode}${cleanPhone}`;
+        const authHeader = 'Basic ' + Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
+        const form = new URLSearchParams({ To: e164Phone, Code: String(otp).trim() });
+        const twRes = await fetch(`https://verify.twilio.com/v2/Services/${process.env.TWILIO_VERIFY_SERVICE_SID}/VerificationCheck`, {
+          method: 'POST',
+          headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: form.toString()
+        });
+        const twData = await twRes.json().catch(() => ({}));
+        if (!twRes.ok || twData.status !== 'approved') {
+          await db.logLoginEvent({
+            userId: null,
+            identifier: cleanPhone,
+            method: 'phone_otp',
+            status: 'failed_incorrect_otp',
+            ip: reqContext.ip,
+            userAgent: reqContext.userAgent,
+            riskScore: 30,
+            riskReason: 'Twilio Verify OTP rejected'
+          });
+          sendJson(res, 400, { success: false, error: 'Invalid or expired OTP code. Please try again.' });
+          return;
+        }
+        const result = await db.loginOrCreatePhoneUser(cleanPhone, reqContext);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      const result = await db.verifyOTP(cleanPhone, String(otp), reqContext);
       if (result.success) {
         sendJson(res, 200, result);
       } else {
@@ -204,11 +344,37 @@ async function handleRequest(req, res) {
     return;
   }
 
-  // 7. Google Login Mock Endpoint
+  // 7. Google OAuth Login Endpoint (Verifies Google ID Token via Google tokeninfo)
   if (urlPath === '/api/auth/google-login' && req.method === 'POST') {
     try {
-      const { email } = await parseBody(req);
-      const result = db.googleLogin(email, reqContext);
+      const { idToken, email } = await parseBody(req);
+
+      if (hasGoogleOAuth) {
+        if (!idToken || typeof idToken !== 'string') {
+          sendJson(res, 400, { success: false, error: 'Google ID token is required.' });
+          return;
+        }
+        const tokenRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
+        const tokenInfo = await tokenRes.json().catch(() => ({}));
+        if (!tokenRes.ok || tokenInfo.aud !== process.env.GOOGLE_CLIENT_ID || !(tokenInfo.email_verified === 'true' || tokenInfo.email_verified === true)) {
+          sendJson(res, 401, { success: false, error: 'Invalid or unverified Google sign-in token.' });
+          return;
+        }
+        const result = await db.googleLogin({ email: tokenInfo.email, name: tokenInfo.name, verified: true }, reqContext);
+        if (result.success) sendJson(res, 200, result);
+        else sendJson(res, 400, result);
+        return;
+      }
+
+      if (!allowDemoAuth) {
+        sendJson(res, 503, {
+          success: false,
+          error: 'Google Sign-In is not configured on this deployment. Add GOOGLE_CLIENT_ID in Vercel Environment Variables.'
+        });
+        return;
+      }
+
+      const result = await db.googleLogin({ email, verified: false }, reqContext);
       if (result.success) {
         sendJson(res, 200, result);
       } else {
@@ -225,13 +391,44 @@ async function handleRequest(req, res) {
   if (urlPath === '/api/auth/forgot-password' && req.method === 'POST') {
     try {
       const { email } = await parseBody(req);
-      const user = db.getUserByEmail(email);
-      if (!user) {
-        sendJson(res, 404, { success: false, error: 'Account not found with this email.' });
-      } else {
-        const otp = Math.floor(100000 + Math.random() * 900000).toString();
-        sendJson(res, 200, { success: true, otp, user });
+      const saved = await db.saveEmailResetOTP(email);
+      if (!saved.success) {
+        sendJson(res, 404, { success: false, error: saved.error });
+        return;
       }
+
+      if (hasResend) {
+        const fromEmail = process.env.RESEND_FROM_EMAIL || 'onboarding@resend.dev';
+        const emailRes = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            from: fromEmail,
+            to: [saved.user.email],
+            subject: 'agnes.ai — Password Reset Code',
+            html: `<p>Your agnes.ai password reset verification code is: <strong>${saved.otp}</strong></p><p>This code expires in 5 minutes.</p>`
+          })
+        });
+        if (!emailRes.ok) {
+          sendJson(res, 500, { success: false, error: 'Failed to send password reset email.' });
+          return;
+        }
+        sendJson(res, 200, { success: true, simulated: false, message: 'Password reset code sent to your email.' });
+        return;
+      }
+
+      if (!allowDemoAuth) {
+        sendJson(res, 503, {
+          success: false,
+          error: 'Email password reset is not configured (add RESEND_API_KEY in Vercel Environment Variables).'
+        });
+        return;
+      }
+
+      sendJson(res, 200, { success: true, simulated: true, otp: saved.otp, user: saved.user });
     } catch (e) {
       console.error('Forgot password error:', e);
       sendJson(res, 500, { success: false, error: 'Internal server error' });
@@ -244,7 +441,7 @@ async function handleRequest(req, res) {
     try {
       const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const email = urlObj.searchParams.get('email');
-      const user = db.getUserByEmail(email);
+      const user = await db.getUserByEmail(email);
       if (user) {
         sendJson(res, 200, { success: true, user });
       } else {
@@ -289,7 +486,8 @@ async function handleRequest(req, res) {
   // 11. System Auth Stats & Login History Endpoint
   if (urlPath === '/api/auth/stats' && req.method === 'GET') {
     try {
-      sendJson(res, 200, { success: true, stats: db.getSystemAuthStats() });
+      const stats = await db.getSystemAuthStats();
+      sendJson(res, 200, { success: true, stats });
     } catch (e) {
       sendJson(res, 500, { success: false, error: e.message });
     }
@@ -300,7 +498,7 @@ async function handleRequest(req, res) {
     try {
       const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
       const email = urlObj.searchParams.get('email');
-      const history = db.getLoginAudit(email, 15);
+      const history = await db.getLoginAudit(email, 15);
       sendJson(res, 200, { success: true, history });
     } catch (e) {
       sendJson(res, 500, { success: false, error: e.message });
@@ -555,10 +753,11 @@ Analyze this webcam frame with extreme precision for:
 2. UNFAIR PROHIBITED OBJECTS:
    - Carefully inspect for prohibited objects:
      a) Mobile phone / smartphone / cell phone (in hand, on desk, held up, near ear, or reflected).
-     b) Earphones / earbuds / AirPods / headphones (in ear, over ear, or draped on neck).
-     c) Smartwatch or digital wrist gadget being consulted.
-     d) Cheat sheets, handwritten notes, printed papers, textbooks, or study guides.
-     e) Secondary laptop, tablet, iPad, or extra monitor in view.
+     b) Calculators (scientific, graphing, or basic handheld calculators).
+     c) Any rectangular handheld electronic device, digital pad, smartwatch, or wrist gadget.
+     d) Earphones / earbuds / AirPods / headphones (in ear, over ear, or draped on neck).
+     e) Cheat sheets, handwritten notes, printed papers, textbooks, or study guides.
+     f) Secondary laptop, tablet, iPad, or extra monitor in view.
    - If ANY prohibited object is present:
      "unfairObjectDetected": true,
      "detectedObjects": ["<Item Name>"],
@@ -791,7 +990,7 @@ if (require.main === module && !process.env.VERCEL) {
   server.listen(PORT, () => {
     console.log(`
     ╔════════════════════════════════════════════╗
-    ║  🎯 AI Interview Simulation               ║
+    ║  🎯 agnes.ai                              ║
     ║  Server running at http://localhost:${PORT}   ║
     ║  Database: SQLite (users.db initialized)   ║
     ║  Press Ctrl+C to stop                      ║

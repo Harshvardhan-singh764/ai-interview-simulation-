@@ -3,12 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AI Interview Simulation — Sign In</title>
-  <meta name="description" content="Sign in to AI Interview Simulation. Practice AI-driven technical and behavioral interviews with real-time feedback.">
+  <title>agnes.ai — Sign In</title>
+  <meta name="description" content="Sign in to agnes.ai. Practice AI-driven technical and behavioral interviews with real-time feedback.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="js/css/style.css">
+  <!-- Google Identity Services (Real Google OAuth) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <style>
     /* RESET & BASE */
     * { box-sizing: border-box; }
@@ -565,7 +567,7 @@
     <!-- BRAND HEADER OUTSIDE BOX -->
     <div class="auth-header">
       <div class="brand-mark">🎯</div>
-      <h1 class="auth-title">AI Interview</h1>
+      <h1 class="auth-title">agnes.ai</h1>
       <p class="auth-subtitle">AI-Powered Technical &amp; Behavioral Simulation</p>
     </div>
 
@@ -660,8 +662,9 @@
 
         <div class="divider">or continue with</div>
 
-        <!-- Google Sign-In with Modal -->
-        <button class="social-btn" type="button" onclick="handleGoogleLogin()">
+        <!-- Real Google Sign-In container (populated automatically when GOOGLE_CLIENT_ID is configured) -->
+        <div id="google-gsi-login" style="display:none; justify-content:center; margin-bottom:4px;"></div>
+        <button class="social-btn" id="google-fallback-login" type="button" onclick="handleGoogleLogin()">
           <svg width="18" height="18" viewBox="0 0 24 24">
             <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
             <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.25 21.36 7.33 24 12 24z"/>
@@ -687,25 +690,32 @@
               <label class="form-label" for="otp-phone">10-Digit Mobile Number</label>
               <span id="otp-phone-status" class="status-hint">0/10 digits</span>
             </div>
-            <div class="input-wrap">
-              <span class="input-icon">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
-                  <line x1="12" y1="18" x2="12.01" y2="18"></line>
-                </svg>
-              </span>
-              <input 
-                type="tel" 
-                id="otp-phone" 
-                name="phone"
-                class="form-control" 
-                placeholder="e.g. 98765 43210" 
-                maxlength="14" 
-                autocomplete="tel"
-                inputmode="numeric"
-                enterkeyhint="go"
-                oninput="onPhoneInput(this, 'otp-phone-status')"
-              >
+            <div style="display:flex; gap:8px;">
+              <select id="otp-country-code" class="form-control" style="width:92px; padding-left:10px; padding-right:6px; flex-shrink:0;" aria-label="Country Dial Code">
+                <option value="+91" selected>🇮🇳 +91</option>
+                <option value="+1">🇺🇸 +1</option>
+                <option value="+44">🇬🇧 +44</option>
+              </select>
+              <div class="input-wrap" style="flex:1;">
+                <span class="input-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="5" y="2" width="14" height="20" rx="2" ry="2"></rect>
+                    <line x1="12" y1="18" x2="12.01" y2="18"></line>
+                  </svg>
+                </span>
+                <input 
+                  type="tel" 
+                  id="otp-phone" 
+                  name="phone"
+                  class="form-control" 
+                  placeholder="e.g. 98765 43210" 
+                  maxlength="14" 
+                  autocomplete="tel"
+                  inputmode="numeric"
+                  enterkeyhint="go"
+                  oninput="onPhoneInput(this, 'otp-phone-status')"
+                >
+              </div>
             </div>
           </div>
 
@@ -746,6 +756,10 @@
               <polyline points="20 6 9 17 4 12"></polyline>
             </svg>
           </button>
+
+          <div id="otp-reset-link" style="display:none; text-align:center; margin-top:12px;">
+            <a href="#" class="forgot-link" onclick="resetOTPForm(event)">← Change mobile number / Resend OTP</a>
+          </div>
         </form>
       </div>
 
@@ -880,7 +894,8 @@
 
         <div class="divider">or continue with</div>
 
-        <button class="social-btn" type="button" onclick="handleGoogleLogin()">
+        <div id="google-gsi-register" style="display:none; justify-content:center; margin-bottom:4px;"></div>
+        <button class="social-btn" id="google-fallback-register" type="button" onclick="handleGoogleLogin()">
           <svg width="18" height="18" viewBox="0 0 24 24">
             <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
             <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.25v3.15C3.25 21.36 7.33 24 12 24z"/>
@@ -898,7 +913,7 @@
         <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
         <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
       </svg>
-      <span>256-bit SSL Encrypted • SQLite Secured</span>
+      <span>256-bit SSL Encrypted • Cloud Database Secured</span>
     </div>
   </div>
 
@@ -917,7 +932,7 @@
       <button type="button" class="dialog-close" onclick="closeGoogleDialog()">&times;</button>
     </div>
     <div class="dialog-body">
-      <p style="font-size: 13px; color: #64748b; margin: 0 0 16px;">Choose an account to continue to <strong>AI Interview Simulation</strong></p>
+      <p style="font-size: 13px; color: #64748b; margin: 0 0 16px;">Choose an account to continue to <strong>agnes.ai</strong></p>
 
       <button type="button" class="google-acc-item" onclick="loginWithSelectedGoogle('harsh@example.com')">
         <div class="google-avatar">HV</div>
@@ -982,8 +997,10 @@
     // If already logged in, redirect to dashboard
     if (getUser()) window.location.href = 'dashboard.html';
 
-    // Auto-fill remembered email if saved
-    window.addEventListener('DOMContentLoaded', () => {
+    let authConfig = { googleEnabled: false, googleClientId: '', smsEnabled: false, allowDemoAuth: true };
+
+    // Auto-fill remembered email & load public auth configuration
+    window.addEventListener('DOMContentLoaded', async () => {
       const savedEmail = localStorage.getItem('ai_remember_email');
       if (savedEmail) {
         const emailInput = document.getElementById('email');
@@ -992,7 +1009,76 @@
           onEmailInput(emailInput, 'login-email-status');
         }
       }
+
+      try {
+        const res = await fetch('/api/auth/config');
+        if (res.ok) {
+          authConfig = await res.json();
+          if (authConfig.googleEnabled && authConfig.googleClientId) {
+            initGoogleIdentityServices(authConfig.googleClientId);
+          }
+        }
+      } catch (e) {
+        console.warn('Could not fetch auth config:', e);
+      }
     });
+
+    async function initGoogleIdentityServices(clientId) {
+      for (let i = 0; i < 30; i++) {
+        if (window.google && window.google.accounts && window.google.accounts.id) break;
+        await new Promise(r => setTimeout(r, 200));
+      }
+      if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: handleGoogleCredentialResponse
+      });
+
+      const pairs = [
+        ['google-gsi-login', 'google-fallback-login'],
+        ['google-gsi-register', 'google-fallback-register']
+      ];
+      for (const [gsiId, fallbackId] of pairs) {
+        const gsiEl = document.getElementById(gsiId);
+        const fbEl = document.getElementById(fallbackId);
+        if (gsiEl) {
+          gsiEl.style.display = 'flex';
+          window.google.accounts.id.renderButton(gsiEl, {
+            type: 'standard',
+            theme: 'outline',
+            size: 'large',
+            text: 'continue_with',
+            shape: 'rectangular',
+            width: 340
+          });
+          if (fbEl) fbEl.style.display = 'none';
+        }
+      }
+    }
+
+    async function handleGoogleCredentialResponse(response) {
+      const alertEl = document.getElementById('login-alert');
+      if (alertEl) alertEl.style.display = 'none';
+      if (!response || !response.credential) return;
+
+      try {
+        const result = await doGoogleLogin(response.credential, true);
+        if (result.success) {
+          window.location.href = 'dashboard.html';
+        } else if (alertEl) {
+          alertEl.className = 'alert alert-error';
+          alertEl.innerHTML = '⚠️ ' + (result.error || 'Google sign-in verification failed.');
+          alertEl.style.display = 'flex';
+        }
+      } catch (err) {
+        if (alertEl) {
+          alertEl.className = 'alert alert-error';
+          alertEl.innerHTML = '⚠️ Google sign-in error: ' + err.message;
+          alertEl.style.display = 'flex';
+        }
+      }
+    }
 
     let currentGeneratedOTP = '';
 
@@ -1246,10 +1332,25 @@
       }
     }
 
-    // --- OTP FLOW WITH EXPLANATION DIALOG ---
+    // --- OTP FLOW (REAL TWILIO SMS + DEV FALLBACK) ---
+
+    function resetOTPForm(e) {
+      if (e) e.preventDefault();
+      document.getElementById('phone-group').style.display = 'block';
+      document.getElementById('otp-request-btn').style.display = 'flex';
+      document.getElementById('otp-request-btn').disabled = false;
+      document.getElementById('otp-request-btn').innerHTML = '<span>Send OTP to Mobile</span> <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"></line><polyline points="12 5 19 12 12 19"></polyline></svg>';
+      document.getElementById('otp-group').style.display = 'none';
+      document.getElementById('otp-verify-btn').style.display = 'none';
+      document.getElementById('otp-reset-link').style.display = 'none';
+      document.getElementById('otp-code').value = '';
+      document.getElementById('otp-alert').style.display = 'none';
+    }
 
     async function handleOTPRequest() {
       const phone = document.getElementById('otp-phone').value.trim();
+      const countryCodeEl = document.getElementById('otp-country-code');
+      const countryCode = countryCodeEl ? countryCodeEl.value : '+91';
       const alertEl = document.getElementById('otp-alert');
       const btn = document.getElementById('otp-request-btn');
 
@@ -1273,27 +1374,35 @@
       btn.disabled = true;
 
       try {
-        const result = await requestOTP(cleanPhone);
+        const result = await requestOTP(cleanPhone, countryCode);
         if (result.success) {
-          currentGeneratedOTP = result.otp;
-          document.getElementById('modal-otp-display').textContent = result.otp;
-
-          const banner = document.getElementById('sms-status-banner');
-          if (banner) {
-            banner.style.background = '#eff6ff';
-            banner.style.borderColor = '#bfdbfe';
-            banner.style.color = '#1e40af';
-            banner.innerHTML = `<strong>✓ Verification OTP Generated:</strong><br>Enter the 6-digit code below to verify your mobile phone <strong>+91 ${cleanPhone}</strong>:`;
-          }
-
           document.getElementById('phone-group').style.display = 'none';
           document.getElementById('otp-request-btn').style.display = 'none';
           document.getElementById('otp-group').style.display = 'block';
           document.getElementById('otp-verify-btn').style.display = 'flex';
+          document.getElementById('otp-reset-link').style.display = 'block';
 
-          // Open Native Dialog
-          const dlg = document.getElementById('sms-notice-dialog');
-          if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
+          if (result.simulated && result.otp) {
+            currentGeneratedOTP = result.otp;
+            document.getElementById('modal-otp-display').textContent = result.otp;
+
+            const banner = document.getElementById('sms-status-banner');
+            if (banner) {
+              banner.style.background = '#eff6ff';
+              banner.style.borderColor = '#bfdbfe';
+              banner.style.color = '#1e40af';
+              banner.innerHTML = `<strong>✓ Demo Verification OTP Generated:</strong><br>Enter the 6-digit code below to verify your mobile phone <strong>${countryCode} ${cleanPhone}</strong>:`;
+            }
+            const dlg = document.getElementById('sms-notice-dialog');
+            if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
+          } else {
+            currentGeneratedOTP = '';
+            alertEl.className = 'alert alert-success';
+            alertEl.innerHTML = `✓ 6-digit OTP sent via SMS to <strong>${countryCode} ${cleanPhone}</strong>. Enter it below.`;
+            alertEl.style.display = 'flex';
+            const otpInp = document.getElementById('otp-code');
+            if (otpInp) otpInp.focus();
+          }
         } else {
           alertEl.className = 'alert alert-error';
           alertEl.innerHTML = '⚠️ ' + (result.error || 'Failed to send OTP.');
@@ -1332,6 +1441,8 @@
 
     async function handleOTPVerify() {
       const phone = document.getElementById('otp-phone').value.trim();
+      const countryCodeEl = document.getElementById('otp-country-code');
+      const countryCode = countryCodeEl ? countryCodeEl.value : '+91';
       const otp = document.getElementById('otp-code').value.trim();
       const alertEl = document.getElementById('otp-alert');
       const btn = document.getElementById('otp-verify-btn');
@@ -1348,7 +1459,7 @@
       btn.disabled = true;
 
       try {
-        const result = await verifyOTP(phone, otp);
+        const result = await verifyOTP(phone, otp, countryCode);
         if (result.success) {
           btn.innerHTML = '✓ Success! Redirecting...';
           btn.style.background = '#16a34a';
@@ -1369,9 +1480,18 @@
       }
     }
 
-    // --- GOOGLE AUTH FLOW WITH ACCESSIBLE MODAL ---
+    // --- GOOGLE AUTH FLOW ---
 
     function handleGoogleLogin() {
+      if (!authConfig.googleEnabled && !authConfig.allowDemoAuth) {
+        const alertEl = document.getElementById('login-alert');
+        if (alertEl) {
+          alertEl.className = 'alert alert-error';
+          alertEl.innerHTML = '⚠️ Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID in Vercel Environment Variables.';
+          alertEl.style.display = 'flex';
+        }
+        return;
+      }
       const dlg = document.getElementById('google-auth-dialog');
       if (dlg && typeof dlg.showModal === 'function') {
         dlg.showModal();
@@ -1392,7 +1512,7 @@
       alertEl.style.display = 'none';
 
       try {
-        const result = await doGoogleLogin(email.trim());
+        const result = await doGoogleLogin(email.trim(), false);
         if (result.success) {
           window.location.href = 'dashboard.html';
         } else {
@@ -1421,27 +1541,26 @@
       e.preventDefault();
       const email = prompt("Enter your registered email address to reset password:");
       if (!email || !email.trim()) return;
-      
+
       const result = await doForgotPassword(email.trim());
       if (result.success) {
-        const otp = result.otp || Math.floor(100000 + Math.random() * 900000).toString();
-        
-        alert(`MOCK EMAIL SENT to ${email}:\n\nYour Password Reset OTP is: ${otp}\n\n(Verification code for password reset)`);
-        
+        if (result.simulated && result.otp) {
+          alert(`DEMO EMAIL SENT to ${email}:\n\nYour Password Reset OTP is: ${result.otp}\n\n(Verification code for password reset)`);
+        } else {
+          alert(`A 6-digit password reset verification code has been sent to ${email}. Check your inbox.`);
+        }
+
         const userOtp = prompt("Enter the 6-digit OTP sent to your email:");
-        
-        if (userOtp === otp) {
-          const newPass = prompt(`OTP Verified!\n\nEnter a new password (min 4 chars):`);
-          if (newPass) {
-            const updateRes = await updatePassword(email.trim(), newPass);
-            if (updateRes.success) {
-              alert("Password updated successfully in database! You can now log in with your new password.");
-            } else {
-              alert("Error: " + updateRes.error);
-            }
+        if (!userOtp || !userOtp.trim()) return;
+
+        const newPass = prompt(`Enter a new password (min 4 chars):`);
+        if (newPass) {
+          const updateRes = await updatePassword(email.trim(), newPass, null, userOtp.trim());
+          if (updateRes.success) {
+            alert("Password updated successfully! You can now log in with your new password.");
+          } else {
+            alert("Error: " + updateRes.error);
           }
-        } else if (userOtp) {
-          alert("Error: Incorrect OTP. Password reset failed.");
         }
       } else {
         alert("Error: " + result.error);

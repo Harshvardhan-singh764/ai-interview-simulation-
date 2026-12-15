@@ -3,9 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Interview Session — AI Interview Simulation</title>
+  <title>Interview Session — agnes.ai</title>
   <meta name="description" content="Live AI interview session with timer, voice input, and real-time feedback.">
   <link rel="stylesheet" href="js/css/style.css">
+  <!-- Client-side TensorFlow.js & COCO-SSD for real-time mobile/calculator/object detection -->
+  <script async src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.20.0/dist/tf.min.js"></script>
+  <script async src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
   <style>
     body { background: #f0f4ff; }
 
@@ -461,7 +464,7 @@
   <div class="interview-topbar">
     <div class="topbar-left">
       <div class="topbar-logo">
-        <span style="font-size:20px">🎯</span> AI Interview
+        <span style="font-size:20px">🎯</span> agnes.ai
       </div>
       <div class="topbar-session-info" id="session-info">Loading...</div>
     </div>
@@ -647,6 +650,13 @@
             </div>
           </div>
 
+          <!-- Live Object Detection Bounding Box Overlay (Mobile / Calculator / Rectangular Object) -->
+          <div id="object-detect-box" style="display: none; position: absolute; border: 2.5px solid #ef4444; background: rgba(239,68,68,0.16); border-radius: 6px; pointer-events: none; z-index: 6; box-shadow: 0 0 12px rgba(239,68,68,0.75); transition: all 0.12s ease;">
+            <span id="object-detect-label" style="position: absolute; top: -18px; left: 0; background: #dc2626; color: #ffffff; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 4px; white-space: nowrap; box-shadow: 0 2px 4px rgba(0,0,0,0.35);">
+              📱 PROHIBITED OBJECT
+            </span>
+          </div>
+
           <!-- Live Gaze HUD Badge on video -->
           <div id="video-overlay-badge" style="position: absolute; bottom: 8px; left: 8px; right: 8px; background: rgba(0,0,0,0.65); backdrop-filter: blur(4px); color: white; padding: 4px 8px; border-radius: 6px; font-size: 11px; display: flex; justify-content: space-between; align-items: center;">
             <span id="video-gaze-text">👁️ Gaze: Center</span>
@@ -759,7 +769,7 @@
       🚨 3 Malpractice Warnings Reached
     </div>
     <p id="canc-desc" style="font-size: 14px; color: #475569; line-height: 1.6; margin: 0 0 20px;">
-      The AI proctoring system has automatically cancelled your examination due to repeated infractions detected during the session (mobile phone, lip movement, or unfair gaze). Your test cannot be submitted.
+      The AI proctoring system has automatically cancelled your examination due to repeated infractions detected during the session (mobile phone, calculator / rectangular object, lip movement, or unfair gaze). Your test cannot be submitted.
     </p>
     
     <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; margin-bottom: 24px; text-align: left;">
@@ -815,6 +825,16 @@
     stream: null,
     processTimer: null,
     aiTimer: null,
+    objectDetectTimer: null,
+    objectModel: null,
+    objectModelLoading: false,
+    objectDetectBusy: false,
+    cocoObjectStreak: 0,
+    rectObjectStreak: 0,
+    cvBaselineGray: null,
+    cvFrameCount: 0,
+    activeObjectBoxTimeout: null,
+    lastObjectDetectedAt: 0,
     canvas: null,
     ctx: null,
     totalFrames: 0,
@@ -906,11 +926,14 @@
       const videoEl = document.getElementById('webcam-video');
       videoEl.srcObject = stream;
       videoTracker.canvas = document.getElementById('tracking-canvas');
-      videoTracker.ctx = videoTracker.canvas.getContext('2d');
+      videoTracker.ctx = videoTracker.canvas.getContext('2d', { willReadFrequently: true });
       videoTracker.active = true;
 
-      // Start Real-Time High-Precision Computer Vision Loop (Every 1.1 seconds)
-      videoTracker.processTimer = setInterval(analyzeWebcamFrame, 1100);
+      // Start Real-Time High-Precision Computer Vision Loop (Every 900ms)
+      videoTracker.processTimer = setInterval(analyzeWebcamFrame, 900);
+
+      // Initialize Client-Side AI Object Detector (Mobile Phones, Calculators, Rectangular Devices)
+      initObjectDetectionModel();
 
       // Start Deep AI Gemini Vision API Loop (Every 6.5 seconds for rapid unfair object & multi-candidate detection)
       videoTracker.aiTimer = setInterval(sendFrameToGeminiVision, 6500);
@@ -929,7 +952,313 @@
     });
   }
 
-  // Real-Time High-Precision Computer Vision: Centroid & Circle Boundary Tracking, Eyeball Deviation, Lip Movement, Multiple People
+  // Display live red bounding box on webcam feed when a prohibited object is spotted
+  function showDetectedObjectBox(label, bbox, srcW, srcH) {
+    const box = document.getElementById('object-detect-box');
+    const lbl = document.getElementById('object-detect-label');
+    if (!box || !lbl || !bbox || !srcW || !srcH) return;
+
+    const [bx, by, bw, bh] = bbox;
+    // Account for scaleX(-1) CSS mirror on #webcam-video
+    const leftPct = Math.max(2, Math.min(90, (1 - (bx + bw) / srcW) * 100));
+    const topPct = Math.max(2, Math.min(88, (by / srcH) * 100));
+    const widthPct = Math.max(10, Math.min(96, (bw / srcW) * 100));
+    const heightPct = Math.max(10, Math.min(96, (bh / srcH) * 100));
+
+    box.style.left = leftPct + '%';
+    box.style.top = topPct + '%';
+    box.style.width = widthPct + '%';
+    box.style.height = heightPct + '%';
+    box.style.display = 'block';
+    lbl.textContent = label;
+
+    if (videoTracker.activeObjectBoxTimeout) {
+      clearTimeout(videoTracker.activeObjectBoxTimeout);
+    }
+    videoTracker.activeObjectBoxTimeout = setTimeout(() => {
+      box.style.display = 'none';
+    }, 1700);
+  }
+
+  // Background loader for TensorFlow.js COCO-SSD real-time object detector
+  async function initObjectDetectionModel() {
+    if (videoTracker.objectModel || videoTracker.objectModelLoading) return;
+    videoTracker.objectModelLoading = true;
+
+    // Wait briefly if async CDN scripts are still finishing download
+    for (let attempt = 0; attempt < 20; attempt++) {
+      if (window.cocoSsd && typeof window.cocoSsd.load === 'function') break;
+      await new Promise(r => setTimeout(r, 500));
+    }
+
+    if (!window.cocoSsd || typeof window.cocoSsd.load !== 'function') {
+      console.warn('COCO-SSD library unavailable; using built-in rectangular CV detector.');
+      videoTracker.objectModelLoading = false;
+      return;
+    }
+
+    try {
+      videoTracker.objectModel = await window.cocoSsd.load({ base: 'lite_mobilenet_v2' });
+      videoTracker.objectModelLoading = false;
+      if (videoTracker.active && !videoTracker.isCancelled) {
+        videoTracker.objectDetectTimer = setInterval(runObjectDetection, 850);
+        runObjectDetection();
+      }
+    } catch (err) {
+      console.warn('Could not load COCO-SSD model; falling back to built-in rectangular CV detector:', err);
+      videoTracker.objectModelLoading = false;
+    }
+  }
+
+  // Real-time COCO-SSD inference for phones, calculators (remotes), tablets, laptops, books
+  async function runObjectDetection() {
+    if (!videoTracker.active || videoTracker.isCancelled || !videoTracker.objectModel || videoTracker.objectDetectBusy) return;
+    const videoEl = document.getElementById('webcam-video');
+    if (!videoEl || videoEl.readyState < 2 || !videoEl.videoWidth || !videoEl.videoHeight) return;
+
+    videoTracker.objectDetectBusy = true;
+    try {
+      const predictions = await videoTracker.objectModel.detect(videoEl, 10, 0.30);
+      const vw = videoEl.videoWidth;
+      const vh = videoEl.videoHeight;
+      const frameArea = vw * vh;
+
+      let matched = null;
+      for (const pred of predictions) {
+        const cls = (pred.class || '').toLowerCase();
+        const score = pred.score || 0;
+        const [bx, by, bw, bh] = pred.bbox || [0, 0, 0, 0];
+        const areaRatio = (bw * bh) / Math.max(1, frameArea);
+
+        if (cls === 'cell phone' && score >= 0.34) {
+          matched = {
+            type: 'MOBILE_PHONE',
+            label: '📱 MOBILE PHONE DETECTED',
+            reason: 'Mobile phone detected in camera frame! Using phones is strictly prohibited.',
+            score,
+            bbox: pred.bbox,
+            immediate: score >= 0.46
+          };
+          break;
+        }
+        if (cls === 'remote' && score >= 0.34) {
+          matched = {
+            type: 'RECTANGULAR_OBJECT',
+            label: '🧮 CALCULATOR / DEVICE DETECTED',
+            reason: 'Calculator or handheld rectangular electronic device detected in frame!',
+            score,
+            bbox: pred.bbox,
+            immediate: score >= 0.46
+          };
+          break;
+        }
+        if ((cls === 'laptop' || cls === 'tv') && score >= 0.48 && areaRatio >= 0.04) {
+          matched = {
+            type: 'RECTANGULAR_OBJECT',
+            label: '💻 SECONDARY DEVICE DETECTED',
+            reason: 'Secondary screen / rectangular electronic device detected in camera frame!',
+            score,
+            bbox: pred.bbox,
+            immediate: score >= 0.56
+          };
+          break;
+        }
+        if (cls === 'book' && score >= 0.50 && areaRatio >= 0.05) {
+          matched = {
+            type: 'UNFAIR_OBJECT',
+            label: '📖 PROHIBITED BOOK / NOTES',
+            reason: 'Prohibited book / rectangular notes detected in camera frame!',
+            score,
+            bbox: pred.bbox,
+            immediate: score >= 0.62
+          };
+          break;
+        }
+      }
+
+      if (matched) {
+        videoTracker.lastObjectDetectedAt = Date.now();
+        videoTracker.cocoObjectStreak++;
+        showDetectedObjectBox(matched.label, matched.bbox, vw, vh);
+        if (matched.immediate || videoTracker.cocoObjectStreak >= 2) {
+          triggerUnfairMovement(matched.type, matched.reason);
+          videoTracker.cocoObjectStreak = 0;
+        }
+      } else {
+        videoTracker.cocoObjectStreak = 0;
+      }
+    } catch (err) {
+      console.warn('Object detection frame error:', err);
+    } finally {
+      videoTracker.objectDetectBusy = false;
+    }
+  }
+
+  // Built-in Zero-Dependency CV Rectangular Object Detector (catches phones, calculators, glowing/dark rectangular devices)
+  function detectRectangularObjectCV(data, width, height) {
+    const W = 160;
+    const H = 120;
+    const S = W + 1;
+    const N = W * H;
+
+    const gray = new Uint8Array(N);
+    const skin = new Uint8Array(N);
+    const hEdge = new Uint8Array(N);
+    const vEdge = new Uint8Array(N);
+    const diff = new Uint8Array(N);
+
+    videoTracker.cvFrameCount++;
+    const baseline = videoTracker.cvBaselineGray;
+
+    for (let y = 0; y < H; y++) {
+      const sy = y * 2;
+      for (let x = 0; x < W; x++) {
+        const sx = x * 2;
+        const idx = (sy * width + sx) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const lum = (77 * r + 150 * g + 29 * b) >> 8;
+        const p = y * W + x;
+        gray[p] = lum;
+        if (lum >= 28 && lum <= 235 && r > 38 && g > 25 && b > 15 && r > b && (r - g) > -12) {
+          skin[p] = 1;
+        }
+        if (baseline && Math.abs(lum - baseline[p]) > 22) {
+          diff[p] = 1;
+        }
+      }
+    }
+
+    for (let y = 1; y < H - 1; y++) {
+      const row = y * W;
+      for (let x = 1; x < W - 1; x++) {
+        const p = row + x;
+        const gx = Math.abs(gray[p + 1] - gray[p - 1]);
+        const gy = Math.abs(gray[p + W] - gray[p - W]);
+        if (gx > 26 && gx > gy * 1.35) vEdge[p] = 1;
+        if (gy > 26 && gy > gx * 1.35) hEdge[p] = 1;
+      }
+    }
+
+    const satH = new Int32Array(S * (H + 1));
+    const satV = new Int32Array(S * (H + 1));
+    const satSkin = new Int32Array(S * (H + 1));
+    const satGray = new Int32Array(S * (H + 1));
+    const satDiff = new Int32Array(S * (H + 1));
+
+    for (let y = 0; y < H; y++) {
+      let rowH = 0, rowV = 0, rowS = 0, rowG = 0, rowD = 0;
+      const srcRow = y * W;
+      const prevSat = y * S;
+      const curSat = (y + 1) * S;
+      for (let x = 0; x < W; x++) {
+        const p = srcRow + x;
+        rowH += hEdge[p];
+        rowV += vEdge[p];
+        rowS += skin[p];
+        rowG += gray[p];
+        rowD += diff[p];
+        satH[curSat + x + 1] = satH[prevSat + x + 1] + rowH;
+        satV[curSat + x + 1] = satV[prevSat + x + 1] + rowV;
+        satSkin[curSat + x + 1] = satSkin[prevSat + x + 1] + rowS;
+        satGray[curSat + x + 1] = satGray[prevSat + x + 1] + rowG;
+        satDiff[curSat + x + 1] = satDiff[prevSat + x + 1] + rowD;
+      }
+    }
+
+    const boxSum = (sat, x1, y1, x2, y2) => {
+      const cx1 = x1 < 0 ? 0 : x1 >= W ? W - 1 : x1;
+      const cy1 = y1 < 0 ? 0 : y1 >= H ? H - 1 : y1;
+      const cx2 = x2 < 0 ? 0 : x2 >= W ? W - 1 : x2;
+      const cy2 = y2 < 0 ? 0 : y2 >= H ? H - 1 : y2;
+      if (cx2 < cx1 || cy2 < cy1) return 0;
+      return sat[(cy2 + 1) * S + (cx2 + 1)] - sat[cy1 * S + (cx2 + 1)] - sat[(cy2 + 1) * S + cx1] + sat[cy1 * S + cx1];
+    };
+
+    let bestRect = null;
+    let bestScore = 0;
+
+    for (let y1 = 8; y1 <= 90; y1 += 3) {
+      for (let x1 = 8; x1 <= 132; x1 += 3) {
+        // Quick 16px horizontal seed check along top edge
+        const seedH = boxSum(satH, x1, y1 - 1, x1 + 16, y1 + 1);
+        if (seedH < 9) continue;
+
+        for (let w = 20; w <= 84 && x1 + w <= 152; w += 4) {
+          const topH = boxSum(satH, x1, y1 - 1, x1 + w, y1 + 1);
+          if (topH < w * 0.56) continue;
+          const topVNoise = boxSum(satV, x1 + 2, y1 - 1, x1 + w - 2, y1 + 1);
+          if (topVNoise > topH * 0.85) continue;
+
+          const minH = Math.max(22, Math.round(w * 0.42));
+          const maxH = Math.min(94, Math.round(w * 2.45));
+
+          for (let h = minH; h <= maxH && y1 + h <= 112; h += 4) {
+            const x2 = x1 + w;
+            const y2 = y1 + h;
+
+            const botH = boxSum(satH, x1, y2 - 1, x2, y2 + 1);
+            if (botH < w * 0.56) continue;
+            const botVNoise = boxSum(satV, x1 + 2, y2 - 1, x2 - 2, y2 + 1);
+            if (botVNoise > botH * 0.85) continue;
+
+            const leftV = boxSum(satV, x1 - 1, y1, x1 + 1, y2);
+            if (leftV < h * 0.56) continue;
+            const leftHNoise = boxSum(satH, x1 - 1, y1 + 2, x1 + 1, y2 - 2);
+            if (leftHNoise > leftV * 0.85) continue;
+
+            const rightV = boxSum(satV, x2 - 1, y1, x2 + 1, y2);
+            if (rightV < h * 0.56) continue;
+            const rightHNoise = boxSum(satH, x2 - 1, y1 + 2, x2 + 1, y2 - 2);
+            if (rightHNoise > rightV * 0.85) continue;
+
+            const innerW = Math.max(1, w - 4);
+            const innerH = Math.max(1, h - 4);
+            const innerArea = innerW * innerH;
+            const skinCount = boxSum(satSkin, x1 + 2, y1 + 2, x2 - 2, y2 - 2);
+            if (skinCount / innerArea >= 0.25) continue;
+
+            const meanIn = boxSum(satGray, x1 + 2, y1 + 2, x2 - 2, y2 - 2) / innerArea;
+            const outerArea = Math.max(1, (w + 8) * (h + 8) - w * h);
+            const outerSum = boxSum(satGray, x1 - 4, y1 - 4, x2 + 4, y2 + 4) - boxSum(satGray, x1, y1, x2, y2);
+            const meanOut = outerSum / outerArea;
+            const contrast = Math.abs(meanIn - meanOut);
+            const changedRatio = baseline ? (boxSum(satDiff, x1, y1, x2, y2) / Math.max(1, w * h)) : 0;
+
+            const isNewForegroundDevice = changedRatio >= 0.34 && (contrast >= 16 || meanIn >= 165 || meanIn <= 68);
+            const isBrightScreen = meanIn >= 175 && (meanIn - meanOut) >= 32;
+            const isDarkSlab = meanIn <= 62 && (meanOut - meanIn) >= 26;
+
+            if (!isNewForegroundDevice && !isBrightScreen && !isDarkSlab) continue;
+
+            const edgeRatio = (topH + botH + leftV + rightV) / (2 * w + 2 * h);
+            const score = edgeRatio * Math.sqrt(w * h);
+            if (score > bestScore) {
+              bestScore = score;
+              bestRect = {
+                bbox: [x1 * 2, y1 * 2, w * 2, h * 2],
+                label: isBrightScreen ? '📱 PHONE / SCREEN DETECTED' : '🧮 RECTANGULAR OBJECT DETECTED'
+              };
+            }
+          }
+        }
+      }
+    }
+
+    // Initialize or gently adapt baseline when no rectangular object is present
+    if (videoTracker.cvFrameCount === 2) {
+      videoTracker.cvBaselineGray = new Uint8Array(gray);
+    } else if (!bestRect && videoTracker.cvBaselineGray && videoTracker.cvFrameCount > 2) {
+      for (let i = 0; i < N; i++) {
+        videoTracker.cvBaselineGray[i] = Math.round(videoTracker.cvBaselineGray[i] * 0.97 + gray[i] * 0.03);
+      }
+    }
+
+    return bestRect;
+  }
+
+  // Real-Time High-Precision Computer Vision: Centroid & Circle Boundary Tracking, Eyeball Deviation, Lip Movement, Multiple People, Rectangular Objects
   function analyzeWebcamFrame() {
     if (!videoTracker.active || videoTracker.isCancelled) return;
     const video = document.getElementById('webcam-video');
@@ -943,6 +1272,23 @@
     const data = frame.data;
     const width = canvas.width;
     const height = canvas.height;
+
+    // 0. Real-Time Rectangular Object / Mobile / Calculator Detection (runs even if face is partially covered)
+    const rectMatch = detectRectangularObjectCV(data, width, height);
+    if (rectMatch) {
+      videoTracker.rectObjectStreak++;
+      videoTracker.lastObjectDetectedAt = Date.now();
+      showDetectedObjectBox(rectMatch.label, rectMatch.bbox, width, height);
+      if (videoTracker.rectObjectStreak >= 2) {
+        triggerUnfairMovement(
+          'RECTANGULAR_OBJECT',
+          'Prohibited rectangular device (mobile phone / calculator) detected in frame!'
+        );
+        videoTracker.rectObjectStreak = 0;
+      }
+    } else {
+      videoTracker.rectObjectStreak = 0;
+    }
 
     // Elliptical Circle Parameters (Designated Proctor Target Zone)
     // Center: (width * 0.5 = 160, height * 0.5 = 120), rx = 100 (62% width), ry = 90 (75% height)
@@ -1312,7 +1658,8 @@
       let friendlyDetail = reason;
       if (type === 'OUT_OF_BOUNDS') friendlyDetail = '🎯 Face completely outside designated circle! Position yourself strictly inside the circle.';
       else if (type === 'UNFAIR_OBJECT') friendlyDetail = `🚫 ${reason}`;
-      else if (type === 'MOBILE_PHONE') friendlyDetail = '📱 Mobile phone detected in view. Holding or using mobile devices is strictly prohibited!';
+      else if (type === 'RECTANGULAR_OBJECT') friendlyDetail = `📱 ${reason || 'Prohibited rectangular device (mobile phone / calculator) detected in frame!'}`;
+      else if (type === 'MOBILE_PHONE') friendlyDetail = `📱 ${reason || 'Mobile phone detected in view. Holding or using mobile devices is strictly prohibited!'}`;
       else if (type === 'LIP_MOVEMENT') friendlyDetail = '👄 Lip movement / whispering detected. Speaking or mouthing answers is not permitted!';
       else if (type === 'LOOKING_AWAY') friendlyDetail = '👀 Eyeball movement / looking away from test screen repeatedly detected!';
       msgEl.innerHTML = `<strong>Violation:</strong> ${friendlyDetail}`;
@@ -1348,6 +1695,7 @@
     clearInterval(timerInterval);
     if (videoTracker.processTimer) clearInterval(videoTracker.processTimer);
     if (videoTracker.aiTimer) clearInterval(videoTracker.aiTimer);
+    if (videoTracker.objectDetectTimer) clearInterval(videoTracker.objectDetectTimer);
 
     // Play final disqualification alarm
     playProctorAudioBeep(true);
@@ -1441,6 +1789,7 @@
     clearInterval(timerInterval);
     if (videoTracker.processTimer) clearInterval(videoTracker.processTimer);
     if (videoTracker.aiTimer) clearInterval(videoTracker.aiTimer);
+    if (videoTracker.objectDetectTimer) clearInterval(videoTracker.objectDetectTimer);
 
     // Halt camera stream
     if (videoTracker.stream) {
@@ -1809,6 +2158,7 @@
     if (config.enableVideo && videoTracker.active) {
       if (videoTracker.processTimer) clearInterval(videoTracker.processTimer);
       if (videoTracker.aiTimer) clearInterval(videoTracker.aiTimer);
+      if (videoTracker.objectDetectTimer) clearInterval(videoTracker.objectDetectTimer);
       if (videoTracker.stream) {
         videoTracker.stream.getTracks().forEach(track => track.stop());
       }
@@ -1860,7 +2210,7 @@
           finalBadge.style.color = '#b91c1c';
         }
         if (finalFeedback) {
-          finalFeedback.innerHTML = `Candidate finished the session with an average confidence of <strong>${avgConfidence}%</strong>. <strong>${videoTracker.totalWarnings}</strong> gaze/movement alert(s) were flagged when candidate looked away from display or moved off-center.`;
+          finalFeedback.innerHTML = `Candidate finished the session with an average confidence of <strong>${avgConfidence}%</strong>. <strong>${videoTracker.totalWarnings}</strong> proctor alert(s) were flagged during the examination session.`;
         }
         if (unfairLog) {
           unfairLog.style.display = 'block';
