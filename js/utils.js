@@ -522,12 +522,9 @@ async function requestOTP(phone, countryCode = '+91') {
     }
     return { success: false, error: data.error || 'Failed to send OTP.' };
   } catch (e) {
-    console.warn('Backend not reachable for OTP request, using local fallback:', e);
+    console.warn('Backend not reachable for OTP request:', e);
+    return { success: false, error: 'Cannot reach SMS OTP server. Please ensure the server is running.' };
   }
-
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
-  sessionStorage.setItem('ai_mock_otp', JSON.stringify({ phone: cleanPhone, otp }));
-  return { success: true, simulated: true, otp, phone: cleanPhone, countryCode };
 }
 
 async function verifyOTP(phone, enteredOtp, countryCode = '+91') {
@@ -551,39 +548,9 @@ async function verifyOTP(phone, enteredOtp, countryCode = '+91') {
     }
     return { success: false, error: data.error || 'Invalid OTP code.' };
   } catch (e) {
-    console.warn('Backend not reachable for OTP verify, using local fallback:', e);
+    console.warn('Backend not reachable for OTP verify:', e);
+    return { success: false, error: 'Cannot reach SMS verification server. Please ensure the server is running.' };
   }
-
-  const data = JSON.parse(sessionStorage.getItem('ai_mock_otp') || '{}');
-  if (!data || data.phone !== cleanPhone) {
-    return { success: false, error: 'OTP request expired or invalid. Please request again.' };
-  }
-  if (data.otp !== cleanOtp) {
-    return { success: false, error: 'Invalid OTP code. Please check and try again.' };
-  }
-
-  const users = getDbUsers();
-  let user = users.find(u => u.phone === cleanPhone);
-
-  if (!user) {
-    user = {
-      id: 'u' + Date.now(),
-      name: 'User ' + cleanPhone.slice(-4),
-      email: cleanPhone.replace(/[^\d]/g, '') + '@phone.user',
-      phone: cleanPhone,
-      password: 'OTP_LOGIN',
-      avatar: 'U',
-      joinDate: new Date().toISOString().split('T')[0],
-      role: 'user',
-      title: 'New Member'
-    };
-    users.push(user);
-    saveDbUsers(users);
-  }
-
-  sessionStorage.setItem('ai_user', JSON.stringify(user));
-  sessionStorage.removeItem('ai_mock_otp');
-  return { success: true, user };
 }
 
 async function updatePassword(email, newPassword, currentPassword = null, resetOtp = null) {

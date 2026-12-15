@@ -97,9 +97,7 @@ async function handleRequest(req, res) {
   const clientIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || '127.0.0.1';
   const clientUserAgent = req.headers['user-agent'] || 'Unknown';
   const reqContext = { ip: clientIp, userAgent: clientUserAgent };
-  const hostHeader = String(req.headers.host || '');
-  const isLocalhost = !process.env.VERCEL && /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(hostHeader);
-  const allowDemoAuth = isLocalhost || process.env.ALLOW_DEMO_AUTH === 'true';
+  const allowDemoAuth = process.env.ALLOW_DEMO_AUTH === 'true';
 
   const hasGoogleOAuth = !!process.env.GOOGLE_CLIENT_ID;
   const hasTwilioVerify = !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
@@ -262,7 +260,7 @@ async function handleRequest(req, res) {
       if (!allowDemoAuth) {
         sendJson(res, 503, {
           success: false,
-          error: 'SMS OTP is not configured on this deployment. Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID in Vercel Environment Variables.'
+          error: 'Real SMS OTP is not configured yet. Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID to .env (local) or Vercel Environment Variables.'
         });
         return;
       }

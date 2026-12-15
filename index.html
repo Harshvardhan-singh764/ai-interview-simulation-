@@ -1017,6 +1017,14 @@
           if (authConfig.googleEnabled && authConfig.googleClientId) {
             initGoogleIdentityServices(authConfig.googleClientId);
           }
+          if (!authConfig.smsEnabled && !authConfig.allowDemoAuth) {
+            const otpAlert = document.getElementById('otp-alert');
+            if (otpAlert) {
+              otpAlert.className = 'alert alert-error';
+              otpAlert.innerHTML = '⚠️ SMS OTP is not active yet: add <code>TWILIO_ACCOUNT_SID</code>, <code>TWILIO_AUTH_TOKEN</code>, and <code>TWILIO_VERIFY_SERVICE_SID</code> in <code>.env</code> (local) or Vercel Environment Variables.';
+              otpAlert.style.display = 'flex';
+            }
+          }
         }
       } catch (e) {
         console.warn('Could not fetch auth config:', e);
