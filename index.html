@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>agnes.ai — Sign In with Google</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
   <meta name="description" content="Sign in to agnes.ai with Google. Practice AI-driven technical and behavioral interviews with real-time proctoring and feedback.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -256,9 +257,9 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
-  <script src="js/firebase-config.js"></script>
-  <script src="js/questions.js"></script>
-  <script src="js/utils.js"></script>
+  <script src="js/firebase-config.js?v=3"></script>
+  <script src="js/questions.js?v=3"></script>
+  <script src="js/utils.js?v=3"></script>
   <script>
     // If already logged in, redirect to dashboard
     if (getUser()) window.location.href = 'dashboard.html';
@@ -289,7 +290,14 @@
     }
 
     function initFirebaseApp() {
-      return ensureFirebaseInitialized();
+      if (typeof ensureFirebaseInitialized === 'function') {
+        return ensureFirebaseInitialized();
+      }
+      if (!window.firebase || !isFirebaseConfigured()) return false;
+      if (!firebase.apps.length) {
+        firebase.initializeApp(window.AGNES_FIREBASE_CONFIG);
+      }
+      return true;
     }
 
     async function completeGoogleSignIn(fbUser) {
@@ -364,21 +372,21 @@
     }
 
     async function handleFirebaseGoogleLogin() {
-      const alertEl = document.getElementById('login-alert');
-      if (alertEl) alertEl.style.display = 'none';
-
-      if (!isFirebaseConfigured()) {
-        showAuthAlert('Paste your Firebase Web App config into <code>js/firebase-config.js</code> first to enable Google Sign-In.');
-        return;
-      }
-
-      if (!initFirebaseApp() || typeof firebase.auth !== 'function') {
-        showAuthAlert('Firebase Auth SDK failed to load. Check your internet connection or disable adblockers.');
-        return;
-      }
-
-      setButtonLoading(true);
       try {
+        const alertEl = document.getElementById('login-alert');
+        if (alertEl) alertEl.style.display = 'none';
+
+        if (!isFirebaseConfigured()) {
+          showAuthAlert('Paste your Firebase Web App config into js/firebase-config.js first to enable Google Sign-In.');
+          return;
+        }
+
+        if (!initFirebaseApp() || typeof firebase.auth !== 'function') {
+          showAuthAlert('Firebase Auth SDK failed to load. Check your internet connection or disable adblockers.');
+          return;
+        }
+
+        setButtonLoading(true);
         const provider = new firebase.auth.GoogleAuthProvider();
         provider.setCustomParameters({ prompt: 'select_account' });
         const result = await firebase.auth().signInWithPopup(provider);
@@ -391,7 +399,7 @@
             await firebase.auth().signInWithRedirect(provider);
             return;
           } catch (redirErr) {
-            showAuthAlert(redirErr.message || 'Google redirect sign-in failed.');
+            showAuthAlert((redirErr && redirErr.message) || 'Google redirect sign-in failed.');
           }
         } else if (err && err.code === 'auth/unauthorized-domain') {
           showAuthAlert(`Domain ${window.location.hostname} is not authorized yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`);
