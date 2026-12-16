@@ -1,17 +1,13 @@
 // ============================================================
 // agnes.ai — Firebase Authentication Configuration
-//
-// HOW TO FILL THIS FILE:
-// 1. Open Firebase Console -> Project Settings (gear icon) -> General
-// 2. Under "Your apps", click the Web icon (</>) to register a web app
-// 3. Copy the `firebaseConfig` object and paste the 6 values below
 // ============================================================
 
 window.AGNES_FIREBASE_CONFIG = {
-  apiKey: "PASTE_YOUR_API_KEY",
-  authDomain: "PASTE_YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "PASTE_YOUR_PROJECT_ID",
-  storageBucket: "PASTE_YOUR_PROJECT_ID.firebasestorage.app",
-  messagingSenderId: "PASTE_YOUR_MESSAGING_SENDER_ID",
-  appId: "PASTE_YOUR_APP_ID"
+  apiKey: "AIzaSyBduA8o7e0HhXAlTdQqHKjeU1QhfD1Wlhs",
+  authDomain: "agnese-ai.firebaseapp.com",
+  projectId: "agnese-ai",
+  storageBucket: "agnese-ai.firebasestorage.app",
+  messagingSenderId: "121504554541",
+  appId: "1:121504554541:web:30e3965406d0f8689ca2a4",
+  measurementId: "G-HWPNQT30ZL"
 };
