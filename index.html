@@ -252,9 +252,10 @@
     </div>
   </div>
 
-  <!-- Firebase App & Auth SDKs -->
+  <!-- Firebase App, Auth & App Check SDKs -->
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
   <script src="js/firebase-config.js"></script>
   <script src="js/questions.js"></script>
   <script src="js/utils.js"></script>
@@ -275,7 +276,7 @@
       const alertEl = document.getElementById('login-alert');
       if (!alertEl) return;
       alertEl.className = 'alert ' + (type === 'success' ? 'alert-success' : 'alert-error');
-      alertEl.innerHTML = (type === 'success' ? '✓ ' : '⚠️ ') + message;
+      alertEl.textContent = (type === 'success' ? '✓ ' : '⚠️ ') + String(message || '');
       alertEl.style.display = 'flex';
     }
 
@@ -288,11 +289,7 @@
     }
 
     function initFirebaseApp() {
-      if (!window.firebase || !isFirebaseConfigured()) return false;
-      if (!firebase.apps.length) {
-        firebase.initializeApp(window.AGNES_FIREBASE_CONFIG);
-      }
-      return true;
+      return ensureFirebaseInitialized();
     }
 
     async function completeGoogleSignIn(fbUser) {
@@ -348,12 +345,12 @@
       saveDbUsers(users);
       sessionStorage.setItem('ai_user', JSON.stringify(user));
 
-      // Best-effort sync with optional local server (ignored on static .web.app hosting)
+      // Best-effort authenticated sync with backend (Bearer Firebase ID Token)
       try {
-        await fetch('/api/auth/google-login', {
+        await authorizedFetch('/api/auth/google-login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: cleanEmail, name: displayName })
+          body: JSON.stringify({})
         });
       } catch (e) {}
 
@@ -391,7 +388,7 @@
             showAuthAlert(redirErr.message || 'Google redirect sign-in failed.');
           }
         } else if (err && err.code === 'auth/unauthorized-domain') {
-          showAuthAlert(`Domain <code>${window.location.hostname}</code> is not authorized yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`);
+          showAuthAlert(`Domain ${window.location.hostname} is not authorized yet. Add it in Firebase Console → Authentication → Settings → Authorized domains.`);
         } else if (err && (err.code === 'auth/popup-closed-by-user' || err.code === 'auth/cancelled-popup-request')) {
           showAuthAlert('Google sign-in popup was closed before completing.');
         } else {

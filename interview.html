@@ -795,6 +795,10 @@
 <!-- TOP RIGHT BUTTON -->
 <a href="roadmaps.html" class="top-right-roadmap-btn">🗺️ Roadmaps</a>
 
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
+<script src="js/firebase-config.js"></script>
 <script src="js/utils.js"></script>
 <script>
   requireAuth();
@@ -1588,7 +1592,7 @@
       alertBox.style.borderColor = strike >= 3 ? '#dc2626' : '#fecaca';
     }
     if (statusEl) {
-      statusEl.innerHTML = `⚠️ Strike ${strike}/3: ${reason}`;
+      statusEl.textContent = `⚠️ Strike ${strike}/3: ${reason}`;
       statusEl.style.color = '#dc2626';
     }
     if (warnEl) {
@@ -1662,7 +1666,7 @@
       else if (type === 'MOBILE_PHONE') friendlyDetail = `📱 ${reason || 'Mobile phone detected in view. Holding or using mobile devices is strictly prohibited!'}`;
       else if (type === 'LIP_MOVEMENT') friendlyDetail = '👄 Lip movement / whispering detected. Speaking or mouthing answers is not permitted!';
       else if (type === 'LOOKING_AWAY') friendlyDetail = '👀 Eyeball movement / looking away from test screen repeatedly detected!';
-      msgEl.innerHTML = `<strong>Violation:</strong> ${friendlyDetail}`;
+      msgEl.innerHTML = `<strong>Violation:</strong> ${escapeHtml(friendlyDetail)}`;
     }
 
     if (strike < 3) {
@@ -1773,8 +1777,8 @@
     if (infractionsList) {
       infractionsList.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:center; background:#fef2f2; padding:10px 14px; border-radius:6px; border:1.5px solid #f87171; color:#991b1b;">
-          <span><strong>Critical Violation:</strong> ${reason}</span>
-          <span style="font-size:11px; color:#7f1d1d; font-weight:700;">[${timeStr}] IMMEDIATE DISQUALIFICATION</span>
+          <span><strong>Critical Violation:</strong> ${escapeHtml(reason)}</span>
+          <span style="font-size:11px; color:#7f1d1d; font-weight:700;">[${escapeHtml(timeStr)}] IMMEDIATE DISQUALIFICATION</span>
         </div>
       `;
     }
@@ -1846,8 +1850,8 @@
     if (infractionsList) {
       infractionsList.innerHTML = videoTracker.unfairEvents.map((ev, i) => `
         <div style="display:flex; justify-content:space-between; align-items:center; background:white; padding:8px 12px; border-radius:6px; border:1px solid #fecaca;">
-          <span><strong>Strike ${i + 1}:</strong> ${ev.reason}</span>
-          <span style="font-size:11px; color:#64748b; font-weight:600;">[${ev.time}]</span>
+          <span><strong>Strike ${i + 1}:</strong> ${escapeHtml(ev.reason)}</span>
+          <span style="font-size:11px; color:#64748b; font-weight:600;">[${escapeHtml(ev.time)}]</span>
         </div>
       `).join('');
     }
@@ -1893,13 +1897,13 @@
     try {
       const imageBase64 = canvas.toDataURL('image/jpeg', 0.55);
 
-      const res = await fetch('/api/analyze-video-frame', {
+      const res = await authorizedFetch('/api/analyze-video-frame', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageBase64 })
       });
 
-      if (res.status === 404 || res.status === 405) {
+      if (res.status === 404 || res.status === 405 || res.status === 401) {
         // Static hosting (.web.app): rely on real-time browser COCO-SSD & CV proctoring without repeating 404s
         if (videoTracker.aiTimer) {
           clearInterval(videoTracker.aiTimer);
@@ -2017,7 +2021,7 @@
         div.onclick = () => selectOption(i);
         div.innerHTML = `
           <div class="mcq-radio"></div>
-          <div class="mcq-text">${optText}</div>
+          <div class="mcq-text">${escapeHtml(optText)}</div>
         `;
         optsContainer.appendChild(div);
       });
@@ -2028,8 +2032,8 @@
 
     // Sidebar session info
     document.getElementById('sidebar-session-info').innerHTML =
-      `Role: <strong style="color:white">${config.role}</strong><br>` +
-      `Difficulty: <strong style="color:white">${config.difficulty}</strong><br>` +
+      `Role: <strong style="color:white">${escapeHtml(config.role)}</strong><br>` +
+      `Difficulty: <strong style="color:white">${escapeHtml(config.difficulty)}</strong><br>` +
       `Q ${currentIndex+1} of ${totalQ}`;
 
     // Reset cards
@@ -2094,6 +2098,19 @@
     const submitBtn = document.getElementById('submit-btn');
     submitBtn.disabled = true;
     submitBtn.innerHTML = '✓ Submitted';
+
+    // Best-effort authenticated backend evaluation audit (Bearer ID Token)
+    authorizedFetch('/api/evaluate-answer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        role: config.role,
+        question: sanitizeTextInput(q.q || '', 1500),
+        selectedIndex: timeUp ? null : selectedAnswerIndex,
+        correctIndex: q.correctIndex,
+        explanation: sanitizeTextInput(q.exp || '', 1000)
+      })
+    }).catch(() => {});
 
     // Show feedback
     showFeedback(result, q);
@@ -2210,21 +2227,21 @@
           finalBadge.style.color = '#166534';
         }
         if (finalFeedback) {
-          finalFeedback.innerHTML = `Candidate maintained strong engagement, direct eye contact (${eyeContactPct}%), and displayed a predominantly <strong>${dominantExp}</strong> posture. Zero suspicious or unfair movements were detected during the examination session.`;
+          finalFeedback.innerHTML = `Candidate maintained strong engagement, direct eye contact (${Number(eyeContactPct) || 0}%), and displayed a predominantly <strong>${escapeHtml(dominantExp)}</strong> posture. Zero suspicious or unfair movements were detected during the examination session.`;
         }
       } else {
         if (finalBadge) {
-          finalBadge.innerHTML = `⚠️ Flagged (${videoTracker.totalWarnings} Alert${videoTracker.totalWarnings > 1 ? 's' : ''})`;
+          finalBadge.innerHTML = `⚠️ Flagged (${Number(videoTracker.totalWarnings)} Alert${videoTracker.totalWarnings > 1 ? 's' : ''})`;
           finalBadge.style.background = '#fef2f2';
           finalBadge.style.color = '#b91c1c';
         }
         if (finalFeedback) {
-          finalFeedback.innerHTML = `Candidate finished the session with an average confidence of <strong>${avgConfidence}%</strong>. <strong>${videoTracker.totalWarnings}</strong> proctor alert(s) were flagged during the examination session.`;
+          finalFeedback.innerHTML = `Candidate finished the session with an average confidence of <strong>${Number(avgConfidence) || 0}%</strong>. <strong>${Number(videoTracker.totalWarnings) || 0}</strong> proctor alert(s) were flagged during the examination session.`;
         }
         if (unfairLog) {
           unfairLog.style.display = 'block';
           unfairLog.innerHTML = '<strong>Proctor Alert Log:</strong><br>' + 
-            videoTracker.unfairEvents.map(e => `• [${e.time}] ${e.reason}`).join('<br>');
+            videoTracker.unfairEvents.map(e => `• [${escapeHtml(e.time)}] ${escapeHtml(e.reason)}`).join('<br>');
         }
       }
 

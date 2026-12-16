@@ -290,6 +290,10 @@
 <!-- TOP RIGHT BUTTON -->
 <a href="roadmaps.html" class="top-right-roadmap-btn">🗺️ Roadmaps</a>
 
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
+<script src="js/firebase-config.js"></script>
 <script src="js/utils.js"></script>
 <script>
   requireAuth();
@@ -319,7 +323,7 @@
         <span style="font-size:26px;">🛑</span>
         <div>
           <div style="font-weight:800; font-size:15px;">EXAMINATION CANCELLED &amp; DISQUALIFIED</div>
-          <div style="font-size:13px; color:#7f1d1d; margin-top:2px;">${iv.disqualifiedReason || 'Terminated by AI Proctoring system after candidate received 3 warnings.'}</div>
+          <div style="font-size:13px; color:#7f1d1d; margin-top:2px;">${escapeHtml(iv.disqualifiedReason || 'Terminated by AI Proctoring system after candidate received 3 warnings.')}</div>
         </div>
       `;
       const headerEl = document.getElementById('detail-header');
@@ -415,30 +419,30 @@
           <div class="card animate-fade-up">
             <div class="card-header" style="margin-bottom:12px;">
               <span class="card-title">📹 AI Video &amp; Proctor Behavioral Report</span>
-              <span class="badge ${va.warnings === 0 ? 'badge-green' : 'badge-red'}">${va.warnings === 0 ? '✅ Verified Clean' : '⚠️ ' + va.warnings + ' Warning(s)'}</span>
+              <span class="badge ${va.warnings === 0 ? 'badge-green' : 'badge-red'}">${va.warnings === 0 ? '✅ Verified Clean' : '⚠️ ' + Number(va.warnings) + ' Warning(s)'}</span>
             </div>
             <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; margin: 16px 0;">
               <div style="background: var(--bg-secondary); padding: 12px; border-radius: 8px; text-align: center;">
                 <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">CONFIDENCE SCORE</div>
-                <div style="font-size: 22px; font-weight: 800; color: #16a34a; margin-top: 4px;">${va.confidence}%</div>
+                <div style="font-size: 22px; font-weight: 800; color: #16a34a; margin-top: 4px;">${Number(va.confidence) || 0}%</div>
               </div>
               <div style="background: var(--bg-secondary); padding: 12px; border-radius: 8px; text-align: center;">
                 <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">EYE CONTACT</div>
-                <div style="font-size: 22px; font-weight: 800; color: #2563eb; margin-top: 4px;">${va.eyeContact}%</div>
+                <div style="font-size: 22px; font-weight: 800; color: #2563eb; margin-top: 4px;">${Number(va.eyeContact) || 0}%</div>
               </div>
               <div style="background: var(--bg-secondary); padding: 12px; border-radius: 8px; text-align: center;">
                 <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">DOMINANT EXPRESSION</div>
-                <div style="font-size: 18px; font-weight: 800; color: var(--primary); margin-top: 4px;">${va.dominantExpression || 'Focused'}</div>
+                <div style="font-size: 18px; font-weight: 800; color: var(--primary); margin-top: 4px;">${escapeHtml(va.dominantExpression || 'Focused')}</div>
               </div>
               <div style="background: var(--bg-secondary); padding: 12px; border-radius: 8px; text-align: center;">
                 <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">INTEGRITY RATING</div>
-                <div style="font-size: 22px; font-weight: 800; color: ${va.integrityScore >= 90 ? '#16a34a' : '#ef4444'}; margin-top: 4px;">${va.integrityScore}%</div>
+                <div style="font-size: 22px; font-weight: 800; color: ${va.integrityScore >= 90 ? '#16a34a' : '#ef4444'}; margin-top: 4px;">${Number(va.integrityScore) || 0}%</div>
               </div>
             </div>
             ${va.events && va.events.length > 0 ? `
               <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 10px 14px; font-size: 12px; color: #991b1b;">
                 <strong>Proctor Alerts:</strong><br>
-                ${va.events.map(e => `• [${e.time}] ${e.reason}`).join('<br>')}
+                ${va.events.map(e => `• [${escapeHtml(e.time)}] ${escapeHtml(e.reason)}`).join('<br>')}
               </div>
             ` : `
               <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 6px; padding: 10px 14px; font-size: 12px; color: #166534;">
@@ -459,8 +463,8 @@
       const matched = new Set((f.matchedKeywords || []).map(k=>k.toLowerCase()));
       const kwHtml = (f.keywords || []).map(kw =>
         matched.has(kw.toLowerCase())
-          ? `<span class="keyword-tag matched">✓ ${kw}</span>`
-          : `<span class="keyword-tag missed">✗ ${kw}</span>`
+          ? `<span class="keyword-tag matched">✓ ${escapeHtml(kw)}</span>`
+          : `<span class="keyword-tag missed">✗ ${escapeHtml(kw)}</span>`
       ).join('');
 
       return `
@@ -468,19 +472,19 @@
           <div class="qa-header" onclick="toggleQA(${i})">
             <div class="qa-left">
               <div class="qa-num">${i+1}</div>
-              <div class="qa-question">${f.question}</div>
+              <div class="qa-question">${escapeHtml(f.question)}</div>
             </div>
             <div class="qa-right">
-              <span class="badge ${badgeCls}">${sc}%</span>
+              <span class="badge ${badgeCls}">${Number(sc) || 0}%</span>
               <span class="qa-arrow">▼</span>
             </div>
           </div>
           <div class="qa-body">
             <div class="qa-section-title">Your Answer</div>
-            <div class="qa-answer-text">${f.answer || '<em style="color:var(--text-muted)">No answer provided</em>'}</div>
+            <div class="qa-answer-text">${f.answer ? escapeHtml(f.answer) : '<em style="color:var(--text-muted)">No answer provided</em>'}</div>
 
             <div class="qa-section-title">AI Suggestion</div>
-            <div class="qa-suggestion">💡 ${f.suggestion || 'No suggestion available.'}</div>
+            <div class="qa-suggestion">💡 ${escapeHtml(f.suggestion || 'No suggestion available.')}</div>
 
             <div class="qa-section-title">Keywords</div>
             <div>${kwHtml || '<span style="color:var(--text-muted);font-size:13px">No keywords</span>'}</div>

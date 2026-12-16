@@ -11,5 +11,8 @@
     "dev": "node server.js"
   },
   "author": "Harsh Vardhan Singh",
-  "license": "MIT"
+  "license": "MIT",
+  "dependencies": {
+    "firebase-admin": "^14.7.0"
+  }
 }

@@ -1,5 +1,8 @@
 // ============================================================
-// agnes.ai — Firebase Authentication Configuration
+// agnes.ai — Public Firebase Client Configuration
+// NOTE: Firebase client config (apiKey, authDomain, projectId, appId)
+// is intentionally public by design. Backend secrets (GEMINI_API_KEY,
+// service accounts) reside strictly in server-side environment variables.
 // ============================================================
 
 window.AGNES_FIREBASE_CONFIG = {
@@ -11,3 +14,6 @@ window.AGNES_FIREBASE_CONFIG = {
   appId: "1:121504554541:web:30e3965406d0f8689ca2a4",
   measurementId: "G-HWPNQT30ZL"
 };
+
+// Optional: Set your reCAPTCHA v3 / Enterprise site key to activate Firebase App Check
+window.AGNES_APPCHECK_SITE_KEY = "";

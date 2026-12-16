@@ -1,0 +1,94 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Default Deny-All Fallback (Zero Trust)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helpers
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isEmailVerified() && request.auth.uid == userId;
+    }
+
+    function validStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function validOptionalStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function validProfileFields(data) {
+      return data.keys().hasOnly([
+               'uid', 'name', 'email', 'phone', 'avatar', 'photoURL',
+               'title', 'bio', 'role', 'joinDate', 'location',
+               'linkedin', 'github', 'portfolio', 'experience_level',
+               'years_exp', 'current_company', 'education',
+               'certifications', 'target_role', 'skills', 'preferences',
+               'updatedAt'
+             ])
+          && validStr(data.name, 1, 120)
+          && validStr(data.email, 5, 254)
+          && data.email == request.auth.token.email
+          && (!('uid' in data) || data.uid == request.auth.uid)
+          && (!('role' in data) || data.role == 'user')
+          && validOptionalStr(data, 'phone', 20)
+          && validOptionalStr(data, 'avatar', 8)
+          && validOptionalStr(data, 'photoURL', 500)
+          && validOptionalStr(data, 'title', 120)
+          && validOptionalStr(data, 'bio', 1000)
+          && validOptionalStr(data, 'location', 120)
+          && validOptionalStr(data, 'linkedin', 200)
+          && validOptionalStr(data, 'github', 200)
+          && validOptionalStr(data, 'portfolio', 200)
+          && validOptionalStr(data, 'experience_level', 40)
+          && validOptionalStr(data, 'years_exp', 40)
+          && validOptionalStr(data, 'current_company', 120)
+          && validOptionalStr(data, 'education', 300)
+          && validOptionalStr(data, 'certifications', 300)
+          && validOptionalStr(data, 'target_role', 120)
+          && (!('skills' in data) || (data.skills is list && data.skills.size() <= 30))
+          && (!('preferences' in data) || data.preferences is map);
+    }
+
+    // 2. Owner-Only User Profile Document (Schema + Type Validated)
+    match /users/{userId} {
+      allow read: if isVerifiedOwner(userId);
+      allow create: if isVerifiedOwner(userId) && validProfileFields(request.resource.data);
+      allow update: if isVerifiedOwner(userId)
+                    && validProfileFields(request.resource.data)
+                    && request.resource.data.email == resource.data.email
+                    && (!('uid' in resource.data) || request.resource.data.uid == resource.data.uid)
+                    && (!('role' in resource.data) || request.resource.data.role == resource.data.role);
+      allow delete: if false;
+
+      // 3. Official Interview Sessions & AI Scores (Admin SDK Write-Only — Tamper-Proof)
+      match /interviews/{sessionId} {
+        allow read: if isVerifiedOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      // 4. Official AI Transcripts & Evaluation Records (Admin SDK Write-Only)
+      match /transcripts/{transcriptId} {
+        allow read: if isVerifiedOwner(userId);
+        allow create, update, delete: if false;
+      }
+
+      match /evaluations/{evaluationId} {
+        allow read: if isVerifiedOwner(userId);
+        allow create, update, delete: if false;
+      }
+    }
+  }
+}

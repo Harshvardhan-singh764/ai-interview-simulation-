@@ -316,7 +316,7 @@
             <div class="step-number">4</div>
             <div class="step-content">
               <div class="step-title">Custom Focus Topics <span style="font-size:12px;color:var(--text-muted);font-weight:400">(optional)</span></div>
-              <textarea class="topics-textarea" id="custom-topics" placeholder="e.g., React hooks, system design, behavioral questions, data structures…"></textarea>
+              <textarea class="topics-textarea" id="custom-topics" maxlength="300" placeholder="e.g., React hooks, system design, behavioral questions, data structures…"></textarea>
               <div class="form-hint">Mention specific topics you want to focus on</div>
             </div>
           </div>
@@ -396,6 +396,10 @@
 <!-- TOP RIGHT BUTTON -->
 <a href="roadmaps.html" class="top-right-roadmap-btn">🗺️ Roadmaps</a>
 
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
+<script src="js/firebase-config.js"></script>
 <script src="js/utils.js"></script>
 <script>
   requireAuth();

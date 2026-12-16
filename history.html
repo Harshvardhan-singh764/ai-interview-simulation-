@@ -229,6 +229,10 @@
 <!-- TOP RIGHT BUTTON -->
 <a href="roadmaps.html" class="top-right-roadmap-btn">🗺️ Roadmaps</a>
 
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
+<script src="js/firebase-config.js"></script>
 <script src="js/utils.js"></script>
 <script>
   requireAuth();
@@ -312,30 +316,30 @@
     const diffColors = { Beginner:'badge-green', Intermediate:'badge-orange', Advanced:'badge-red' };
 
     tbody.innerHTML = data.map((h, i) => `
-      <tr onclick="window.location.href='history-detail.html?id=${h.id}'">
+      <tr onclick="window.location.href='history-detail.html?id=${encodeURIComponent(h.id)}'">
         <td style="color:var(--text-muted);font-size:13px">${i+1}</td>
         <td>
           <div class="role-cell">
             <div class="role-icon-sm">${roleEmojis[h.role]||'💼'}</div>
             <div>
-              <div style="font-size:14px;font-weight:600;color:var(--text-dark)">${h.role}</div>
+              <div style="font-size:14px;font-weight:600;color:var(--text-dark)">${escapeHtml(h.role)}</div>
             </div>
           </div>
         </td>
-        <td><span class="badge ${diffColors[h.difficulty]||'badge-gray'}">${h.difficulty}</span></td>
+        <td><span class="badge ${diffColors[h.difficulty]||'badge-gray'}">${escapeHtml(h.difficulty)}</span></td>
         <td>
           <div style="display:flex;align-items:center;gap:8px">
             ${h.status === 'Disqualified'
               ? `<span class="badge badge-red" style="font-size:12px;font-weight:700;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">⛔ Disqualified</span>`
-              : `<span class="badge ${getScoreBadgeClass(h.score)}" style="font-size:13px">${h.score}%</span>
-                 <span class="mini-bar"><span class="mini-bar-fill" style="width:${h.score}%;background:${getScoreColor(h.score)}"></span></span>`
+              : `<span class="badge ${getScoreBadgeClass(h.score)}" style="font-size:13px">${Number(h.score) || 0}%</span>
+                 <span class="mini-bar"><span class="mini-bar-fill" style="width:${Math.max(0, Math.min(100, Number(h.score) || 0))}%;background:${getScoreColor(h.score)}"></span></span>`
             }
           </div>
         </td>
-        <td style="color:var(--text-muted);font-size:13px">${h.questions} Qs</td>
-        <td style="color:var(--text-muted);font-size:13px">${h.duration}</td>
-        <td style="font-size:13px;color:var(--text-muted)">${formatRelativeDate(h.date)}</td>
-        <td><a href="history-detail.html?id=${h.id}" class="action-link" onclick="event.stopPropagation()">View →</a></td>
+        <td style="color:var(--text-muted);font-size:13px">${escapeHtml(h.questions)} Qs</td>
+        <td style="color:var(--text-muted);font-size:13px">${escapeHtml(h.duration)}</td>
+        <td style="font-size:13px;color:var(--text-muted)">${escapeHtml(formatRelativeDate(h.date))}</td>
+        <td><a href="history-detail.html?id=${encodeURIComponent(h.id)}" class="action-link" onclick="event.stopPropagation()">View →</a></td>
       </tr>
     `).join('');
   }

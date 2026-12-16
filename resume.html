@@ -253,7 +253,7 @@
           </div>
 
           <div style="display:flex; gap:8px; margin-bottom:8px;">
-            <input type="text" id="ai-target-role" class="form-control" placeholder="Target Job Role (e.g. Full Stack Developer)" value="Software Engineer" style="flex:1; padding:8px 12px; font-size:13px;">
+            <input type="text" id="ai-target-role" class="form-control" maxlength="100" placeholder="Target Job Role (e.g. Full Stack Developer)" value="Software Engineer" style="flex:1; padding:8px 12px; font-size:13px;">
             <select id="ai-exp-level" class="form-select" style="width:130px; padding:8px 12px; font-size:12px;">
               <option value="Entry-Level">Fresher / Entry</option>
               <option value="Mid-Level" selected>Mid-Level (2-5y)</option>
@@ -312,7 +312,7 @@
             <button type="button" class="btn btn-ghost" onclick="aiRephraseSummary()" style="padding:2px 8px; font-size:11px;">🪄 AI Polish</button>
           </div>
           <div class="form-group" style="margin-bottom:16px;">
-            <textarea id="r-summary" class="form-control" rows="3" placeholder="A compelling summary with years of experience and top achievements..." oninput="renderLivePreview()"></textarea>
+            <textarea id="r-summary" class="form-control" rows="3" maxlength="1500" placeholder="A compelling summary with years of experience and top achievements..." oninput="renderLivePreview()"></textarea>
           </div>
 
           <!-- Skills Categorized -->
@@ -337,7 +337,7 @@
           <!-- Work Experience -->
           <h4 style="font-size:14px; margin:0 0 10px; color:#0f172a; border-bottom:1px solid #e2e8f0; padding-bottom:6px;">4. Work Experience (Structured)</h4>
           <div class="form-group" style="margin-bottom:16px;">
-            <textarea id="r-experience" class="form-control" rows="8" placeholder="Company Name - Role (Dates) [Location]
+            <textarea id="r-experience" class="form-control" rows="8" maxlength="8000" placeholder="Company Name - Role (Dates) [Location]
 - Accomplished X measured by Y by doing Z
 - Reduced API latency by 40% using Redis caching" oninput="renderLivePreview()"></textarea>
           </div>
@@ -345,7 +345,7 @@
           <!-- Projects -->
           <h4 style="font-size:14px; margin:0 0 10px; color:#0f172a; border-bottom:1px solid #e2e8f0; padding-bottom:6px;">5. Key Technical Projects</h4>
           <div class="form-group" style="margin-bottom:16px;">
-            <textarea id="r-projects" class="form-control" rows="6" placeholder="Project Title | Tech Stack (React, Node, AWS)
+            <textarea id="r-projects" class="form-control" rows="6" maxlength="8000" placeholder="Project Title | Tech Stack (React, Node, AWS)
 - Built distributed notification engine serving 10k messages/min
 - Integrated automated telemetry with Prometheus" oninput="renderLivePreview()"></textarea>
           </div>
@@ -414,6 +414,10 @@
   </main>
 </div>
 
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
+<script src="js/firebase-config.js"></script>
 <script src="js/utils.js"></script>
 <script>
   requireAuth();
@@ -465,22 +469,22 @@
 
   // --- AI COMPLETE RESUME GENERATION ---
   async function generateRoleResume() {
-    const role = document.getElementById('ai-target-role').value.trim() || 'Software Engineer';
-    const level = document.getElementById('ai-exp-level').value;
-    const name = document.getElementById('r-name').value || 'Harsh Vardhan Singh';
-    const email = document.getElementById('r-email').value || 'harsh@example.com';
-    const phone = document.getElementById('r-phone').value || '+91 98765 43210';
-    const location = document.getElementById('r-location').value || 'Bangalore, India';
+    const role = sanitizeTextInput(document.getElementById('ai-target-role').value, 100) || 'Software Engineer';
+    const level = sanitizeTextInput(document.getElementById('ai-exp-level').value, 40) || 'Mid-Level';
+    const name = sanitizeTextInput(document.getElementById('r-name').value, 120) || 'Candidate';
+    const email = sanitizeTextInput(document.getElementById('r-email').value, 254) || 'candidate@example.com';
+    const phone = sanitizeTextInput(document.getElementById('r-phone').value, 30) || '';
+    const location = sanitizeTextInput(document.getElementById('r-location').value, 120) || 'Remote';
 
     const btn = document.getElementById('btn-generate-ai');
     btn.disabled = true;
     btn.innerHTML = '<div class="spinner"></div> Generating Complete Resume with AI...';
 
     try {
-      const res = await fetch('/api/generate-full-resume', {
+      const res = await authorizedFetch('/api/generate-full-resume', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ role, level, userName: name, email, phone, location })
+        body: JSON.stringify({ role, level, userName: name, phone, location })
       });
 
       const data = await res.json();
@@ -611,12 +615,12 @@
     const cloud = document.getElementById('r-skills-cloud').value.trim();
     const db = document.getElementById('r-skills-db').value.trim();
 
-    const expRaw = document.getElementById('r-experience').value.trim();
-    const projRaw = document.getElementById('r-projects').value.trim();
-    const edu = document.getElementById('r-education').value.trim();
-    const certs = document.getElementById('r-certifications').value.trim();
+    const expRaw = sanitizeTextInput(document.getElementById('r-experience').value, 8000);
+    const projRaw = sanitizeTextInput(document.getElementById('r-projects').value, 8000);
+    const edu = sanitizeTextInput(document.getElementById('r-education').value, 500);
+    const certs = sanitizeTextInput(document.getElementById('r-certifications').value, 500);
 
-    // Parse Experience Entries
+    // Parse Experience Entries (HTML-escaped to prevent XSS)
     let expHTML = '';
     if (expRaw) {
       const blocks = expRaw.split(/\n\s*\n/);
@@ -629,15 +633,15 @@
         expHTML += `
           <div class="r-entry">
             <div class="r-entry-head">
-              <span>${head}</span>
+              <span>${escapeHtml(head)}</span>
             </div>
-            ${bullets.length ? `<ul class="r-bullets">${bullets.map(b => `<li>${b}</li>`).join('')}</ul>` : ''}
+            ${bullets.length ? `<ul class="r-bullets">${bullets.map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
           </div>
         `;
       });
     }
 
-    // Parse Projects Entries
+    // Parse Projects Entries (HTML-escaped to prevent XSS)
     let projHTML = '';
     if (projRaw) {
       const blocks = projRaw.split(/\n\s*\n/);
@@ -650,9 +654,9 @@
         projHTML += `
           <div class="r-entry">
             <div class="r-entry-head">
-              <span>${head}</span>
+              <span>${escapeHtml(head)}</span>
             </div>
-            ${bullets.length ? `<ul class="r-bullets">${bullets.map(b => `<li>${b}</li>`).join('')}</ul>` : ''}
+            ${bullets.length ? `<ul class="r-bullets">${bullets.map(b => `<li>${escapeHtml(b)}</li>`).join('')}</ul>` : ''}
           </div>
         `;
       });
@@ -664,28 +668,28 @@
 
     container.innerHTML = `
       <div class="r-header">
-        <h1 class="r-name">${name}</h1>
-        <div class="r-role-title">${role}</div>
+        <h1 class="r-name">${escapeHtml(name)}</h1>
+        <div class="r-role-title">${escapeHtml(role)}</div>
         <div class="r-contact">
-          <span>📧 ${email}</span>
-          <span>📱 ${phone}</span>
-          <span>📍 ${location}</span>
-          <span>🔗 ${links}</span>
+          <span>📧 ${escapeHtml(email)}</span>
+          <span>📱 ${escapeHtml(phone)}</span>
+          <span>📍 ${escapeHtml(location)}</span>
+          <span>🔗 ${escapeHtml(links)}</span>
         </div>
       </div>
 
       ${summary ? `
         <div class="r-section-title">Professional Summary</div>
-        <div class="r-summary-text">${summary}</div>
+        <div class="r-summary-text">${escapeHtml(summary)}</div>
       ` : ''}
 
       ${(lang || frame || cloud || db) ? `
         <div class="r-section-title">Technical Skills &amp; Competencies</div>
         <div class="r-skills-grid">
-          ${lang ? `<div class="r-skill-row"><span class="r-skill-cat">Languages:</span><span class="r-skill-list">${lang}</span></div>` : ''}
-          ${frame ? `<div class="r-skill-row"><span class="r-skill-cat">Frameworks &amp; Libs:</span><span class="r-skill-list">${frame}</span></div>` : ''}
-          ${cloud ? `<div class="r-skill-row"><span class="r-skill-cat">Cloud &amp; DevOps:</span><span class="r-skill-list">${cloud}</span></div>` : ''}
-          ${db ? `<div class="r-skill-row"><span class="r-skill-cat">Databases &amp; Arch:</span><span class="r-skill-list">${db}</span></div>` : ''}
+          ${lang ? `<div class="r-skill-row"><span class="r-skill-cat">Languages:</span><span class="r-skill-list">${escapeHtml(lang)}</span></div>` : ''}
+          ${frame ? `<div class="r-skill-row"><span class="r-skill-cat">Frameworks &amp; Libs:</span><span class="r-skill-list">${escapeHtml(frame)}</span></div>` : ''}
+          ${cloud ? `<div class="r-skill-row"><span class="r-skill-cat">Cloud &amp; DevOps:</span><span class="r-skill-list">${escapeHtml(cloud)}</span></div>` : ''}
+          ${db ? `<div class="r-skill-row"><span class="r-skill-cat">Databases &amp; Arch:</span><span class="r-skill-list">${escapeHtml(db)}</span></div>` : ''}
         </div>
       ` : ''}
 
@@ -701,8 +705,8 @@
 
       ${(edu || certs) ? `
         <div class="r-section-title">Education &amp; Certifications</div>
-        ${edu ? `<div style="font-size:12px; margin-bottom:4px;"><strong>Education:</strong> ${edu}</div>` : ''}
-        ${certs ? `<div style="font-size:12px;"><strong>Certifications:</strong> ${certs}</div>` : ''}
+        ${edu ? `<div style="font-size:12px; margin-bottom:4px;"><strong>Education:</strong> ${escapeHtml(edu)}</div>` : ''}
+        ${certs ? `<div style="font-size:12px;"><strong>Certifications:</strong> ${escapeHtml(certs)}</div>` : ''}
       ` : ''}
     `;
   }

@@ -207,6 +207,94 @@ function _genHistory() {
 // AUTH UTILITIES
 // ============================================================
 
+// ============================================================
+// SECURITY HELPERS (XSS SANITIZATION, INPUT LIMITS & FIREBASE AUTH/APP CHECK)
+// ============================================================
+
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/\//g, '&#x2F;');
+}
+
+function sanitizeTextInput(raw, maxLen = 3000) {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '').trim().slice(0, maxLen);
+}
+
+let _appCheckInstance = null;
+let _authGuardStarted = false;
+
+function isFirebaseConfigReady() {
+  const cfg = window.AGNES_FIREBASE_CONFIG || {};
+  return !!(
+    cfg.apiKey && !String(cfg.apiKey).startsWith('PASTE_') &&
+    cfg.authDomain && !String(cfg.authDomain).includes('PASTE_') &&
+    cfg.projectId && !String(cfg.projectId).includes('PASTE_')
+  );
+}
+
+function ensureFirebaseInitialized() {
+  if (!window.firebase || !isFirebaseConfigReady()) return false;
+  if (!firebase.apps.length) {
+    firebase.initializeApp(window.AGNES_FIREBASE_CONFIG);
+  }
+  if (!_appCheckInstance && window.AGNES_APPCHECK_SITE_KEY && typeof firebase.appCheck === 'function') {
+    try {
+      _appCheckInstance = firebase.appCheck();
+      _appCheckInstance.activate(window.AGNES_APPCHECK_SITE_KEY, true);
+    } catch (e) {
+      console.warn('App Check initialization notice:', e.message);
+    }
+  }
+  return true;
+}
+
+async function getFirebaseIdToken() {
+  if (!ensureFirebaseInitialized() || typeof firebase.auth !== 'function') return null;
+  const user = firebase.auth().currentUser;
+  if (!user) return null;
+  try {
+    return await user.getIdToken();
+  } catch (e) {
+    return null;
+  }
+}
+
+async function getFirebaseAppCheckToken() {
+  if (!_appCheckInstance) return null;
+  try {
+    const res = await _appCheckInstance.getToken(false);
+    return res && res.token ? res.token : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function authorizedFetch(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  const idToken = await getFirebaseIdToken();
+  if (idToken) {
+    headers['Authorization'] = `Bearer ${idToken}`;
+  }
+  const appCheckToken = await getFirebaseAppCheckToken();
+  if (appCheckToken) {
+    headers['X-Firebase-AppCheck'] = appCheckToken;
+  }
+  return fetch(url, { ...options, headers });
+}
+
+function clearSensitiveSessionState() {
+  sessionStorage.removeItem('ai_user');
+  sessionStorage.removeItem('ai_interview_config');
+  sessionStorage.removeItem('ai_interview_session');
+}
+
 function getDbUsers() {
   const raw = localStorage.getItem('ai_users_db');
   return raw ? JSON.parse(raw) : [];
@@ -219,17 +307,44 @@ function saveDbUsers(users) {
 function getUser() {
   const raw = sessionStorage.getItem('ai_user');
   if (raw) {
-    const user = JSON.parse(raw);
-    // Refresh user from DB in case profile was updated elsewhere
-    const dbUser = getDbUsers().find(u => u.email === user.email);
-    return dbUser || user;
+    try {
+      const user = JSON.parse(raw);
+      const dbUser = getDbUsers().find(u => u.email === user.email);
+      return dbUser || user;
+    } catch (e) {
+      clearSensitiveSessionState();
+      return null;
+    }
   }
   return null;
 }
 
 function requireAuth() {
   const user = getUser();
-  if (!user) { window.location.href = 'index.html'; return null; }
+  if (!user) {
+    clearSensitiveSessionState();
+    window.location.href = 'index.html';
+    return null;
+  }
+
+  // Live Firebase onAuthStateChanged guard prevents DevTools sessionStorage spoofing & stale sessions
+  if (!_authGuardStarted && ensureFirebaseInitialized() && typeof firebase.auth === 'function') {
+    _authGuardStarted = true;
+    firebase.auth().onAuthStateChanged((fbUser) => {
+      if (!fbUser || fbUser.emailVerified !== true) {
+        clearSensitiveSessionState();
+        window.location.href = 'index.html';
+        return;
+      }
+      // Enforce identity consistency with verified Firebase user
+      const cur = getUser();
+      if (cur && fbUser.email && cur.email && cur.email.toLowerCase() !== fbUser.email.toLowerCase()) {
+        clearSensitiveSessionState();
+        window.location.href = 'index.html';
+      }
+    });
+  }
+
   return user;
 }
 
@@ -598,7 +713,7 @@ async function updateUserProfile(updatedUser) {
   const cleanEmail = updatedUser.email.trim();
 
   try {
-    const res = await fetch('/api/auth/update-profile', {
+    const res = await authorizedFetch('/api/auth/update-profile', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updatedUser)
@@ -614,7 +729,7 @@ async function updateUserProfile(updatedUser) {
   const users = getDbUsers();
   const userIndex = users.findIndex(u => u.email.toLowerCase() === cleanEmail.toLowerCase());
   if (userIndex !== -1) {
-    updatedUser.password = users[userIndex].password;
+    delete updatedUser.password;
     users[userIndex] = updatedUser;
     saveDbUsers(users);
   } else {
@@ -626,9 +741,10 @@ async function updateUserProfile(updatedUser) {
 }
 
 async function doLogout() {
-  sessionStorage.removeItem('ai_user');
+  clearSensitiveSessionState();
+  localStorage.removeItem('ai_users_db');
   try {
-    if (window.firebase && firebase.apps && firebase.apps.length && firebase.auth) {
+    if (ensureFirebaseInitialized() && typeof firebase.auth === 'function') {
       await firebase.auth().signOut();
     }
   } catch (e) {}
@@ -701,12 +817,13 @@ function clearInterviewSession() {
 }
 
 async function generateQuestions(role, difficulty, count) {
-  const targetCount = parseInt(count, 10) || 5;
+  const targetCount = Math.min(15, Math.max(1, parseInt(count, 10) || 5));
+  const safeRole = sanitizeTextInput(role || 'Software Engineer', 100);
   try {
-    const res = await fetch('/api/generate-questions', {
+    const res = await authorizedFetch('/api/generate-questions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role, difficulty, count: targetCount })
+      body: JSON.stringify({ role: safeRole, difficulty, count: targetCount })
     });
     if (!res.ok) throw new Error('API status ' + res.status);
     const data = await res.json();
@@ -715,7 +832,7 @@ async function generateQuestions(role, difficulty, count) {
   } catch (e) {
     console.warn('AI question generation unavailable, using fallback question bank:', e.message);
     if (typeof MCQ_BANK === 'undefined') return [];
-    const roleKey = role || 'Software Engineer';
+    const roleKey = safeRole || 'Software Engineer';
     const diffKey = difficulty || 'Intermediate';
     const bank = (MCQ_BANK[roleKey] && MCQ_BANK[roleKey][diffKey]) ||
                  (MCQ_BANK[roleKey] && (MCQ_BANK[roleKey]['Intermediate'] || MCQ_BANK[roleKey]['Beginner'])) ||
@@ -832,7 +949,7 @@ document.addEventListener('DOMContentLoaded', () => {
           <!-- Items will be injected here -->
         </div>
         <div style="padding: 16px; border-top: 1px solid var(--card-border); display: flex; gap: 8px;">
-          <input type="text" id="ft-input" placeholder="Add a task..." style="flex: 1; padding: 8px 12px; border: 1.5px solid var(--card-border); border-radius: 8px; font-size: 13px; outline: none;">
+          <input type="text" id="ft-input" maxlength="200" placeholder="Add a task..." style="flex: 1; padding: 8px 12px; border: 1.5px solid var(--card-border); border-radius: 8px; font-size: 13px; outline: none;">
           <button id="ft-add-btn" style="background: var(--primary); color: white; border: none; border-radius: 8px; padding: 0 12px; cursor: pointer; font-weight: 700;">+</button>
         </div>
       </div>
@@ -859,7 +976,7 @@ document.addEventListener('DOMContentLoaded', () => {
       item.style.cssText = 'display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: var(--text-dark); cursor: pointer; line-height: 1.4;';
       item.innerHTML = `
         <input type="checkbox" data-index="${i}" ${t.done ? 'checked' : ''} style="margin-top:2px; accent-color: var(--primary); cursor:pointer;">
-        <span style="flex:1; ${t.done ? 'text-decoration: line-through; color: var(--text-muted);' : ''}">${t.text}</span>
+        <span style="flex:1; ${t.done ? 'text-decoration: line-through; color: var(--text-muted);' : ''}">${escapeHtml(t.text)}</span>
         <span class="ft-del" data-index="${i}" style="color: #ef4444; cursor: pointer; font-size: 12px;">🗑</span>
       `;
       list.appendChild(item);
