@@ -625,8 +625,13 @@ async function updateUserProfile(updatedUser) {
   return { success: true, user: updatedUser };
 }
 
-function doLogout() {
+async function doLogout() {
   sessionStorage.removeItem('ai_user');
+  try {
+    if (window.firebase && firebase.apps && firebase.apps.length && firebase.auth) {
+      await firebase.auth().signOut();
+    }
+  } catch (e) {}
   window.location.href = 'index.html';
 }
 

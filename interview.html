@@ -1899,6 +1899,15 @@
         body: JSON.stringify({ imageBase64 })
       });
 
+      if (res.status === 404 || res.status === 405) {
+        // Static hosting (.web.app): rely on real-time browser COCO-SSD & CV proctoring without repeating 404s
+        if (videoTracker.aiTimer) {
+          clearInterval(videoTracker.aiTimer);
+          videoTracker.aiTimer = null;
+        }
+        return;
+      }
+
       if (res.ok) {
         const data = await res.json();
         if (data.success) {

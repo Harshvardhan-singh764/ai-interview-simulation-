@@ -267,7 +267,7 @@ async function handleRequest(req, res) {
       if (!allowDemoAuth) {
         sendJson(res, 503, {
           success: false,
-          error: 'Real SMS OTP is not configured yet. Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID to .env (local) or Vercel Environment Variables.'
+          error: 'Real SMS OTP is not configured yet. Add TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_VERIFY_SERVICE_SID to .env.'
         });
         return;
       }
@@ -374,7 +374,7 @@ async function handleRequest(req, res) {
       if (!allowDemoAuth) {
         sendJson(res, 503, {
           success: false,
-          error: 'Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID to .env (local) or Vercel Environment Variables.'
+          error: 'Google Sign-In is not configured on this server. Use Firebase Google Sign-In in js/firebase-config.js.'
         });
         return;
       }
@@ -428,7 +428,7 @@ async function handleRequest(req, res) {
       if (!allowDemoAuth) {
         sendJson(res, 503, {
           success: false,
-          error: 'Email password reset is not configured (add RESEND_API_KEY in Vercel Environment Variables).'
+          error: 'Email password reset is not configured (add RESEND_API_KEY in .env).'
         });
         return;
       }
@@ -991,7 +991,7 @@ server.on('error', (err) => {
   console.error('[Server] Socket error:', err.message);
 });
 
-if (require.main === module && !process.env.VERCEL) {
+if (require.main === module) {
   server.listen(PORT, () => {
     console.log(`
     ╔════════════════════════════════════════════╗

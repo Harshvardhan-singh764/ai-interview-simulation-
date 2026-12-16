@@ -1,7 +1,6 @@
 // ============================================================
 // Database & Authentication Layer
-// Supports Supabase PostgreSQL (Production / Vercel) & SQLite (Local Dev)
-// With Strict 10-Digit Phone, RFC Email Validation & Full Login History Audit
+// Uses SQLite (Local Dev) with optional Supabase PostgreSQL REST Store
 // ============================================================
 const crypto = require('crypto');
 const path = require('path');
@@ -124,8 +123,7 @@ function sanitizeUser(user) {
 // ============================================================
 
 function createSqliteStore() {
-  const isVercel = !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
-  const DB_PATH = isVercel ? path.join('/tmp', 'database.sqlite') : path.join(__dirname, 'database.sqlite');
+  const DB_PATH = path.join(__dirname, 'database.sqlite');
 
   let sqliteDb;
   try {
@@ -276,7 +274,7 @@ function createSqliteStore() {
 }
 
 // ============================================================
-// SUPABASE POSTGRES REST STORE (PRODUCTION / VERCEL)
+// SUPABASE POSTGRES REST STORE (OPTIONAL CLOUD DB)
 // ============================================================
 
 function createSupabaseStore() {

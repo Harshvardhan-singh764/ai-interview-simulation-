@@ -443,30 +443,9 @@
           </button>
         </div>
 
-        <!-- 6. CHANGE PASSWORD -->
+        <!-- 6. DATA EXPORT & DANGER ZONE -->
         <div class="settings-card animate-fade-up stagger-4">
-          <div class="settings-section-title">6. 🔒 Change Account Password</div>
-          <div class="form-group">
-            <label class="form-label" for="curr-pass">Current Password</label>
-            <input type="password" class="form-control" id="curr-pass" placeholder="Enter current password">
-          </div>
-          <div class="form-row-2">
-            <div class="form-group">
-              <label class="form-label" for="new-pass">New Password (min 4 chars)</label>
-              <input type="password" class="form-control" id="new-pass" placeholder="Enter new password">
-            </div>
-            <div class="form-group">
-              <label class="form-label" for="confirm-pass">Confirm New Password</label>
-              <input type="password" class="form-control" id="confirm-pass" placeholder="Confirm new password">
-            </div>
-          </div>
-          <div id="pass-error" style="display:none"></div>
-          <button class="btn btn-primary" onclick="changePassword()">🔑 Update Password</button>
-        </div>
-
-        <!-- 7. DATA EXPORT & DANGER ZONE -->
-        <div class="settings-card animate-fade-up stagger-4">
-          <div class="settings-section-title">7. 📦 History &amp; Data Management</div>
+          <div class="settings-section-title">6. 📦 History &amp; Data Management</div>
           <div style="display:flex; gap:12px; flex-wrap:wrap; margin-bottom:18px;">
             <button class="btn btn-outline" onclick="exportData()">📥 Export Interview History (JSON)</button>
             <button class="btn btn-outline" onclick="clearData()">🗑️ Clear Interview History</button>
@@ -474,7 +453,7 @@
 
           <div class="danger-zone">
             <h4>⚠️ Sign Out of Session</h4>
-            <p>Your session will be securely terminated. All SQLite database profile records and interview ratings will persist safely.</p>
+            <p>Your session will be securely terminated. Your profile records and interview history will remain saved.</p>
             <button class="btn btn-danger" onclick="doLogout()">🚪 Log Out</button>
           </div>
         </div>
@@ -603,12 +582,12 @@
     user.education = document.getElementById('edit-education').value.trim();
     user.certifications = document.getElementById('edit-certifications').value.trim();
 
-    // Persist to backend SQLite Database
+    // Persist to profile storage
     try {
       await updateUserProfile(user);
       sessionStorage.setItem('ai_user', JSON.stringify(user));
       loadUserProfile();
-      showToast('Profile and complete details saved to SQLite database!');
+      showToast('Profile and complete details saved!');
     } catch (err) {
       alert('Error updating profile: ' + err.message);
     }

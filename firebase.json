@@ -1,0 +1,22 @@
+{
+  "hosting": {
+    "public": ".",
+    "cleanUrls": true,
+    "ignore": [
+      "firebase.json",
+      ".firebaserc",
+      ".env",
+      ".env.example",
+      "**/.*",
+      "**/node_modules/**",
+      "server.js",
+      "db.js",
+      "database.sqlite",
+      "package.json",
+      "package-lock.json",
+      "build_resume.js",
+      "rewrite_resume.js",
+      "update_nav.js"
+    ]
+  }
+}
