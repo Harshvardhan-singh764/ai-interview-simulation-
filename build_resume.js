@@ -139,3 +139,8 @@ content = content.replace(/<script src="js\/questions\.js">[\s\S]*?<\/html>/, ne
 
 fs.writeFileSync('resume.html', content);
 console.log("Updated resume.html");
+
+/*
+ * Summary: build_resume.js is an offline maintenance script that previously injected a basic Resume Builder & Analyzer
+ * section and script block directly into resume.html via Node fs string replacement.
+ */

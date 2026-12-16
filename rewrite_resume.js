@@ -226,3 +226,8 @@ content = content.replace(/<script src="js\/utils\.js">[\s\S]*?<\/html>/, newScr
 
 fs.writeFileSync('resume.html', content);
 console.log("Done updating resume.html");
+
+/*
+ * Summary: rewrite_resume.js is an offline maintenance script that previously rewrote resume.html with an updated
+ * split-pane resume editor, live preview renderer, and AI analyze/improve helper calls.
+ */

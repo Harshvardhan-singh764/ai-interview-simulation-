@@ -1130,3 +1130,9 @@ module.exports = {
   getLoginAudit,
   getSystemAuthStats
 };
+
+/*
+ * Summary: db.js implements the user profile, OTP, and login-audit persistence layer for the backend server.
+ * It provides email/phone validation, risk scoring, scrypt password hashing, and rate-limit lockout helpers backed
+ * by a storage adapter supporting local SQLite (via node:sqlite) and an optional Supabase PostgREST store.
+ */

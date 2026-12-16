@@ -92,3 +92,7 @@ service cloud.firestore {
     }
   }
 }
+
+// Summary: firestore.rules enforces deny-by-default Cloud Firestore access control for agnes.ai. It allows
+// verified-email owners (request.auth.uid == userId) to read and schema-validated-write only their own profile
+// document while locking interviews, transcripts, and evaluations to read-only for clients (Admin SDK write-only).

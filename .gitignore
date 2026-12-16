@@ -10,3 +10,6 @@ google-credentials*.json
 firebase-debug.log
 firebase-debug.*.log
 .firebase/
+
+# Summary: .gitignore prevents secrets and local artifacts—including .env files, Firebase Admin service account
+# JSON keys, SQLite database files, node_modules, and .firebase caches—from being committed to Git.

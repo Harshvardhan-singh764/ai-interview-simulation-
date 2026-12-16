@@ -429,3 +429,5 @@
   </script>
 </body>
 </html>
+
+<!-- Summary: index.html serves as the public Google-only authentication entry point for agnes.ai. It initializes Firebase Auth and App Check using js/firebase-config.js, handles Google Sign-In via signInWithPopup (with automatic signInWithRedirect fallback), isolates per-email user profiles in browser storage, syncs verified sessions with /api/auth/google-login when available, and redirects authenticated users to dashboard.html. -->

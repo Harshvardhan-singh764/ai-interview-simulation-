@@ -188,3 +188,9 @@ const MCQ_BANK = {
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = MCQ_BANK;
 }
+
+/*
+ * Summary: js/questions.js exports MCQ_BANK, a curated fallback bank of multiple-choice questions and explanations
+ * organized by job role and difficulty level, used by both server.js and js/utils.js whenever live Gemini question
+ * generation is unavailable or running in static hosting mode.
+ */

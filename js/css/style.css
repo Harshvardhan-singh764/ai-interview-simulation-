@@ -786,3 +786,9 @@ tbody tr:hover { background: var(--accent-subtle); }
     font-size: 13px;
   }
 }
+
+/*
+ * Summary: js/css/style.css defines the global design system and responsive layout styles for agnes.ai, including
+ * CSS theme variables, sidebar navigation, cards, stat widgets, badges, form controls, animations, and mobile
+ * breakpoints shared across all application HTML pages.
+ */

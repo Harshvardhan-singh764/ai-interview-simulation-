@@ -902,3 +902,11 @@ if (require.main === module) {
 
 module.exports = server;
 module.exports.handler = handleRequest;
+
+/*
+ * Summary: server.js runs the hardened Node.js HTTP backend and development static server for agnes.ai.
+ * It verifies Firebase ID tokens via firebase-admin (getAuth().verifyIdToken) and optional App Check tokens, enforces
+ * strict CORS origin allowlists, applies per-UID/per-IP rate limits and daily interview caps, isolates untrusted inputs
+ * inside XML delimiters before calling Gemini APIs, saves official evaluations via Admin SDK, sets HTTP security headers,
+ * and serves only allowlisted static assets while blocking path traversal and sensitive files.
+ */

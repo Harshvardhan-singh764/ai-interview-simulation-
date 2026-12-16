@@ -1050,3 +1050,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   renderCustomTodos();
 });
+
+/*
+ * Summary: js/utils.js provides shared frontend utilities across all agnes.ai pages, including XSS escaping (escapeHtml),
+ * input sanitization, Firebase Auth/App Check initialization, Bearer-authenticated requests (authorizedFetch), live
+ * onAuthStateChanged route guards (requireAuth), per-email isolated localStorage helpers for profiles, interview
+ * history, and to-dos, MCQ generation/evaluation helpers, and the floating to-do widget.
+ */

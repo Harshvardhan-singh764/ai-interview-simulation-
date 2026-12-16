@@ -79,3 +79,7 @@ Run the automated verification command (tests `401` rejections, `403` CORS block
 ```bash
 node --check server.js && node --check db.js && node --check js/utils.js && node --check js/firebase-config.js
 ```
+
+---
+
+**Summary:** `SECURITY.md` documents the 7-layer security hardening performed on agnes.ai, mapping each mitigated vulnerability to OWASP Top 10 / Firebase best practices, listing exact implementation files, and providing repeatable verification commands.

@@ -8,3 +8,8 @@ files.forEach(f => {
   }
 });
 console.log("Done");
+
+/*
+ * Summary: update_nav.js is an offline maintenance script that inserts the Resume Builder navigation link into the
+ * sidebar of the application's HTML pages if missing.
+ */

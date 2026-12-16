@@ -17,3 +17,9 @@ window.AGNES_FIREBASE_CONFIG = {
 
 // Optional: Set your reCAPTCHA v3 / Enterprise site key to activate Firebase App Check
 window.AGNES_APPCHECK_SITE_KEY = "";
+
+/*
+ * Summary: js/firebase-config.js holds the public Firebase Web App configuration object (AGNES_FIREBASE_CONFIG)
+ * and optional App Check reCAPTCHA site key (AGNES_APPCHECK_SITE_KEY) used by the frontend Firebase SDKs to
+ * authenticate users with Google without exposing any server-side API keys or admin secrets.
+ */
