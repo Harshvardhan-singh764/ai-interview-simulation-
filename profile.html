@@ -212,8 +212,8 @@
       <div class="user-card">
         <div class="avatar" id="sidebar-avatar">HV</div>
         <div class="user-info">
-          <div class="user-name" id="sidebar-user-name">Harsh Vardhan Singh</div>
-          <div class="user-email" id="sidebar-user-email">harsh@example.com</div>
+          <div class="user-name" id="sidebar-user-name">Candidate</div>
+          <div class="user-email" id="sidebar-user-email">Loading...</div>
         </div>
       </div>
       <button class="btn-logout" onclick="doLogout()"><span class="nav-icon">🚪</span> Logout</button>
@@ -236,8 +236,8 @@
           <div class="profile-avatar-wrap">
             <div class="profile-avatar" id="profile-avatar">HV</div>
           </div>
-          <div class="profile-name" id="profile-name">Harsh Vardhan Singh</div>
-          <div class="profile-email" id="profile-email">harsh@example.com</div>
+          <div class="profile-name" id="profile-name">Candidate</div>
+          <div class="profile-email" id="profile-email">Loading...</div>
           
           <div class="profile-badges-row">
             <span class="badge badge-blue" id="profile-role-badge">Software Engineer</span>
@@ -294,7 +294,7 @@
             </div>
             <div class="form-group">
               <label class="form-label" for="edit-email">Email Address <span style="color:#ef4444">*</span></label>
-              <input type="email" class="form-control" id="edit-email" placeholder="you@example.com">
+              <input type="email" class="form-control" id="edit-email" placeholder="you@example.com" readonly style="background:#f8fafc; cursor:not-allowed;">
             </div>
           </div>
 
@@ -479,40 +479,40 @@
   const user = requireAuth();
   populateSidebar('profile');
 
-  // Populate initial fields
+  // Populate initial fields (strictly scoped to the signed-in user)
   function loadUserProfile() {
-    document.getElementById('profile-name').textContent = user.name || 'Harsh Vardhan Singh';
-    document.getElementById('profile-email').textContent = user.email || 'harsh@example.com';
-    document.getElementById('profile-avatar').textContent = (user.name || 'HV').split(' ').map(n=>n[0]).join('').slice(0,2).toUpperCase();
+    document.getElementById('profile-name').textContent = user.name || 'Candidate';
+    document.getElementById('profile-email').textContent = user.email || '';
+    document.getElementById('profile-avatar').textContent = (user.name || 'U').split(/\s+/).map(n=>n[0]).join('').slice(0,2).toUpperCase();
     
     document.getElementById('edit-name').value = user.name || '';
     document.getElementById('edit-email').value = user.email || '';
     document.getElementById('edit-phone').value = user.phone ? formatPhoneDisplay(user.phone) : '';
-    document.getElementById('edit-location').value = user.location || 'Bangalore, India';
+    document.getElementById('edit-location').value = user.location || '';
     
-    document.getElementById('edit-title').value = user.title || 'Senior Software Engineer';
-    document.getElementById('edit-target-role').value = user.target_role || 'Full Stack Developer';
+    document.getElementById('edit-title').value = user.title || '';
+    document.getElementById('edit-target-role').value = user.target_role || '';
     document.getElementById('edit-exp-level').value = user.experience_level || 'Mid-Level';
-    document.getElementById('edit-years-exp').value = user.years_exp || '3.5 years';
-    document.getElementById('edit-company').value = user.current_company || 'Acme Tech Innovations';
-    document.getElementById('edit-bio').value = user.bio || 'Passionate software engineer building resilient web systems and AI applications.';
+    document.getElementById('edit-years-exp').value = user.years_exp || '';
+    document.getElementById('edit-company').value = user.current_company || '';
+    document.getElementById('edit-bio').value = user.bio || '';
 
-    document.getElementById('edit-linkedin').value = user.linkedin || 'linkedin.com/in/harshvardhan';
-    document.getElementById('edit-github').value = user.github || 'github.com/harshvardhan';
-    document.getElementById('edit-portfolio').value = user.portfolio || 'https://harshvardhan.dev';
+    document.getElementById('edit-linkedin').value = user.linkedin || '';
+    document.getElementById('edit-github').value = user.github || '';
+    document.getElementById('edit-portfolio').value = user.portfolio || '';
 
-    const skillsStr = Array.isArray(user.skills) ? user.skills.join(', ') : (user.skills || 'React, Node.js, Python, TypeScript, Docker, PostgreSQL, AWS');
+    const skillsStr = Array.isArray(user.skills) ? user.skills.join(', ') : (user.skills || '');
     document.getElementById('edit-skills').value = skillsStr;
     renderSkillBadges(skillsStr);
 
-    document.getElementById('edit-education').value = user.education || 'B.Tech in Computer Science — NIT (2021)';
-    document.getElementById('edit-certifications').value = user.certifications || 'AWS Solutions Architect Associate, CKAD';
+    document.getElementById('edit-education').value = user.education || '';
+    document.getElementById('edit-certifications').value = user.certifications || '';
 
     // Update left sidebar summary
-    document.getElementById('profile-role-badge').textContent = user.title || 'Software Engineer';
-    document.getElementById('pf-loc-display').textContent = user.location || 'Bangalore, IN';
+    document.getElementById('profile-role-badge').textContent = user.title || 'Candidate';
+    document.getElementById('pf-loc-display').textContent = user.location || 'Not set';
     document.getElementById('pf-phone-display').textContent = user.phone ? '+91 ' + user.phone : 'Not set';
-    document.getElementById('pf-target-display').textContent = user.target_role || 'Full Stack Dev';
+    document.getElementById('pf-target-display').textContent = user.target_role || 'Not set';
 
     const joinDate = new Date(user.joinDate || Date.now());
     document.getElementById('profile-joined').textContent = joinDate.toLocaleDateString('en-US', { month:'short', year:'numeric' });
@@ -651,8 +651,8 @@
   }
 
   function clearData() {
-    if (confirm('Are you sure you want to clear all interview history? This cannot be undone.')) {
-      localStorage.removeItem('ai_interview_history');
+    if (confirm('Are you sure you want to clear all interview history for your account? This cannot be undone.')) {
+      saveHistory([]);
       document.getElementById('pf-total').textContent = '0';
       document.getElementById('pf-avg').textContent = '0%';
       document.getElementById('pf-best').textContent = '0%';

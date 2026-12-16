@@ -295,6 +295,29 @@ function clearSensitiveSessionState() {
   sessionStorage.removeItem('ai_interview_session');
 }
 
+function getUserStorageKey(userObj = null) {
+  const u = userObj || getUser();
+  if (!u || !u.email) return 'anon';
+  return String(u.email).trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+}
+
+function getUserProfileByEmail(email) {
+  if (!email) return null;
+  const key = 'agnes_profile_' + String(email).trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
+  const raw = localStorage.getItem(key);
+  if (raw) {
+    try { return JSON.parse(raw); } catch (e) {}
+  }
+  const legacy = getDbUsers().find(u => (u.email || '').toLowerCase() === String(email).trim().toLowerCase());
+  return legacy || null;
+}
+
+function saveUserProfileLocal(user) {
+  if (!user || !user.email) return;
+  const key = 'agnes_profile_' + getUserStorageKey(user);
+  localStorage.setItem(key, JSON.stringify(user));
+}
+
 function getDbUsers() {
   const raw = localStorage.getItem('ai_users_db');
   return raw ? JSON.parse(raw) : [];
@@ -309,8 +332,8 @@ function getUser() {
   if (raw) {
     try {
       const user = JSON.parse(raw);
-      const dbUser = getDbUsers().find(u => u.email === user.email);
-      return dbUser || user;
+      const perUser = getUserProfileByEmail(user.email);
+      return perUser || user;
     } catch (e) {
       clearSensitiveSessionState();
       return null;
@@ -726,23 +749,23 @@ async function updateUserProfile(updatedUser) {
     console.warn('Backend not reachable for profile update, using local fallback:', e);
   }
 
+  delete updatedUser.password;
+  saveUserProfileLocal(updatedUser);
+
   const users = getDbUsers();
-  const userIndex = users.findIndex(u => u.email.toLowerCase() === cleanEmail.toLowerCase());
+  const userIndex = users.findIndex(u => (u.email || '').toLowerCase() === cleanEmail.toLowerCase());
   if (userIndex !== -1) {
-    delete updatedUser.password;
     users[userIndex] = updatedUser;
-    saveDbUsers(users);
   } else {
     users.push(updatedUser);
-    saveDbUsers(users);
   }
+  saveDbUsers(users);
   sessionStorage.setItem('ai_user', JSON.stringify(updatedUser));
   return { success: true, user: updatedUser };
 }
 
 async function doLogout() {
   clearSensitiveSessionState();
-  localStorage.removeItem('ai_users_db');
   try {
     if (ensureFirebaseInitialized() && typeof firebase.auth === 'function') {
       await firebase.auth().signOut();
@@ -778,13 +801,14 @@ function populateSidebar(activePage) {
     });
   }
 
-  // Handle sidebar to-dos
-  const todos = JSON.parse(localStorage.getItem('ai_sidebar_todos') || '{}');
+  // Handle sidebar to-dos (isolated per email account)
+  const sidebarTodoKey = 'agnes_sidebar_todos_' + getUserStorageKey(user);
+  const todos = JSON.parse(localStorage.getItem(sidebarTodoKey) || '{}');
   document.querySelectorAll('.todo-cb').forEach(cb => {
     cb.checked = !!todos[cb.dataset.id];
     cb.addEventListener('change', (e) => {
       todos[e.target.dataset.id] = e.target.checked;
-      localStorage.setItem('ai_sidebar_todos', JSON.stringify(todos));
+      localStorage.setItem(sidebarTodoKey, JSON.stringify(todos));
     });
   });
 }
@@ -902,15 +926,17 @@ function formatRelativeDate(dateStr) {
 }
 
 function getHistory() {
-  const raw = localStorage.getItem('ai_interview_history');
-  if (raw) return JSON.parse(raw);
-  const h = _genHistory();
-  localStorage.setItem('ai_interview_history', JSON.stringify(h));
-  return h;
+  const key = 'agnes_history_' + getUserStorageKey();
+  const raw = localStorage.getItem(key);
+  if (raw) {
+    try { return JSON.parse(raw); } catch (e) { return []; }
+  }
+  return [];
 }
 
 function saveHistory(history) {
-  localStorage.setItem('ai_interview_history', JSON.stringify(history));
+  const key = 'agnes_history_' + getUserStorageKey();
+  localStorage.setItem(key, JSON.stringify(history));
 }
 
 function addInterviewToHistory(data) {
@@ -964,7 +990,8 @@ document.addEventListener('DOMContentLoaded', () => {
   const input = document.getElementById('ft-input');
   const list = document.getElementById('ft-list');
 
-  let customTodos = JSON.parse(localStorage.getItem('ai_custom_todos') || '[]');
+  const todoStorageKey = 'agnes_custom_todos_' + getUserStorageKey();
+  let customTodos = JSON.parse(localStorage.getItem(todoStorageKey) || '[]');
 
   function renderCustomTodos() {
     list.innerHTML = '';
@@ -994,7 +1021,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const val = input.value.trim();
     if (val) {
       customTodos.push({ text: val, done: false });
-      localStorage.setItem('ai_custom_todos', JSON.stringify(customTodos));
+      localStorage.setItem(todoStorageKey, JSON.stringify(customTodos));
       input.value = '';
       renderCustomTodos();
     }
@@ -1007,7 +1034,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.tagName === 'INPUT' && e.target.type === 'checkbox') {
       const idx = e.target.dataset.index;
       customTodos[idx].done = e.target.checked;
-      localStorage.setItem('ai_custom_todos', JSON.stringify(customTodos));
+      localStorage.setItem(todoStorageKey, JSON.stringify(customTodos));
       renderCustomTodos();
     }
   });
@@ -1016,7 +1043,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.target.classList.contains('ft-del')) {
       const idx = e.target.dataset.index;
       customTodos.splice(idx, 1);
-      localStorage.setItem('ai_custom_todos', JSON.stringify(customTodos));
+      localStorage.setItem(todoStorageKey, JSON.stringify(customTodos));
       renderCustomTodos();
     }
   });

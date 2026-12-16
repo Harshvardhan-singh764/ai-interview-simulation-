@@ -219,8 +219,8 @@
       <div class="user-card">
         <div class="avatar" id="sidebar-avatar">HV</div>
         <div class="user-info">
-          <div class="user-name" id="sidebar-user-name">Harsh Vardhan Singh</div>
-          <div class="user-email" id="sidebar-user-email">harsh@example.com</div>
+          <div class="user-name" id="sidebar-user-name">Candidate</div>
+          <div class="user-email" id="sidebar-user-email">Loading...</div>
         </div>
       </div>
       <button class="btn-logout" onclick="doLogout()"><span class="nav-icon">🚪</span> Logout</button>
@@ -428,16 +428,14 @@
   let currentFont = "'Inter', sans-serif";
 
   // Initialize with logged in user details if available
-  const activeUser = getUser();
-  if (activeUser) {
-    document.getElementById('r-name').value = activeUser.name || 'Harsh Vardhan Singh';
-    document.getElementById('r-email').value = activeUser.email || 'harsh@example.com';
-    document.getElementById('r-phone').value = activeUser.phone ? '+91 ' + activeUser.phone : '+91 98765 43210';
-    document.getElementById('r-location').value = activeUser.location || 'Bangalore, India';
-    document.getElementById('r-links').value = activeUser.linkedin || activeUser.github || 'linkedin.com/in/harshvardhan';
-    if (activeUser.title) {
-      document.getElementById('ai-target-role').value = activeUser.title;
-    }
+  const activeUser = getUser() || {};
+  document.getElementById('r-name').value = activeUser.name || '';
+  document.getElementById('r-email').value = activeUser.email || '';
+  document.getElementById('r-phone').value = activeUser.phone ? activeUser.phone : '';
+  document.getElementById('r-location').value = activeUser.location || '';
+  document.getElementById('r-links').value = activeUser.linkedin || activeUser.github || '';
+  if (activeUser.title) {
+    document.getElementById('ai-target-role').value = activeUser.title;
   }
 
   function setRoleQuick(role) {
@@ -602,11 +600,12 @@
 
   // --- RENDER LIVE PREVIEW ---
   function renderLivePreview() {
-    const name = document.getElementById('r-name').value.trim() || 'Harsh Vardhan Singh';
-    const email = document.getElementById('r-email').value.trim() || 'harsh@example.com';
-    const phone = document.getElementById('r-phone').value.trim() || '+91 98765 43210';
-    const location = document.getElementById('r-location').value.trim() || 'Bangalore, India';
-    const links = document.getElementById('r-links').value.trim() || 'linkedin.com/in/harsh | github.com/harsh';
+    const activeUser = getUser() || {};
+    const name = document.getElementById('r-name').value.trim() || activeUser.name || 'Candidate';
+    const email = document.getElementById('r-email').value.trim() || activeUser.email || '';
+    const phone = document.getElementById('r-phone').value.trim() || activeUser.phone || '';
+    const location = document.getElementById('r-location').value.trim() || activeUser.location || '';
+    const links = document.getElementById('r-links').value.trim() || '';
     const role = document.getElementById('ai-target-role').value.trim() || 'Software Engineer';
     const summary = document.getElementById('r-summary').value.trim();
 

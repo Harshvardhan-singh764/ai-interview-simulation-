@@ -149,8 +149,8 @@
       <div class="user-card">
         <div class="avatar" id="sidebar-avatar">HV</div>
         <div class="user-info">
-          <div class="user-name" id="sidebar-user-name">Harsh Vardhan Singh</div>
-          <div class="user-email" id="sidebar-user-email">harsh@example.com</div>
+          <div class="user-name" id="sidebar-user-name">Candidate</div>
+          <div class="user-email" id="sidebar-user-email">Loading...</div>
         </div>
       </div>
       <button class="btn-logout" onclick="doLogout()"><span class="nav-icon">🚪</span> Logout</button>
@@ -253,7 +253,7 @@
       <div class="hist-stat"><span class="hist-stat-icon">🎯</span><div><div class="hist-stat-val">${allHistory.length}</div><div class="hist-stat-lbl">Total Sessions</div></div></div>
       <div class="hist-stat"><span class="hist-stat-icon">⭐</span><div><div class="hist-stat-val">${avg}%</div><div class="hist-stat-lbl">Average Score</div></div></div>
       <div class="hist-stat"><span class="hist-stat-icon">🏆</span><div><div class="hist-stat-val">${best}%</div><div class="hist-stat-lbl">Best Score</div></div></div>
-      <div class="hist-stat"><span class="hist-stat-icon">📅</span><div><div class="hist-stat-val">${formatRelativeDate(allHistory[0]?.date || new Date().toISOString())}</div><div class="hist-stat-lbl">Last Session</div></div></div>
+      <div class="hist-stat"><span class="hist-stat-icon">📅</span><div><div class="hist-stat-val">${allHistory.length ? formatRelativeDate(allHistory[0].date) : '—'}</div><div class="hist-stat-lbl">Last Session</div></div></div>
     `;
   }
 

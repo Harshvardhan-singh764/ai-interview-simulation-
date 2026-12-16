@@ -301,8 +301,9 @@
       const displayName = (fbUser.displayName && fbUser.displayName.trim()) || cleanEmail.split('@')[0];
       const avatar = displayName.split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'G';
 
-      const users = getDbUsers();
-      let user = users.find(u => (u.email || '').toLowerCase() === cleanEmail);
+      clearSensitiveSessionState();
+
+      let user = getUserProfileByEmail(cleanEmail);
 
       if (!user) {
         user = {
@@ -335,13 +336,18 @@
             darkMode: false
           }
         };
-        users.push(user);
       } else {
+        user.id = fbUser.uid || user.id;
         user.name = user.name || displayName;
         user.avatar = user.avatar || avatar;
         if (fbUser.photoURL) user.photoURL = fbUser.photoURL;
       }
 
+      saveUserProfileLocal(user);
+      const users = getDbUsers();
+      const existingIdx = users.findIndex(u => (u.email || '').toLowerCase() === cleanEmail);
+      if (existingIdx !== -1) users[existingIdx] = user;
+      else users.push(user);
       saveDbUsers(users);
       sessionStorage.setItem('ai_user', JSON.stringify(user));
 
