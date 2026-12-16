@@ -99,15 +99,22 @@ async function handleRequest(req, res) {
   const reqContext = { ip: clientIp, userAgent: clientUserAgent };
   const allowDemoAuth = process.env.ALLOW_DEMO_AUTH === 'true';
 
-  const hasGoogleOAuth = !!process.env.GOOGLE_CLIENT_ID;
-  const hasTwilioVerify = !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SERVICE_SID);
-  const hasTwilioSms = !!(process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_PHONE_NUMBER);
-  const hasResend = !!process.env.RESEND_API_KEY;
+  const googleClientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+  const twilioSid = (process.env.TWILIO_ACCOUNT_SID || '').trim();
+  const twilioToken = (process.env.TWILIO_AUTH_TOKEN || '').trim();
+  const twilioVerifySid = (process.env.TWILIO_VERIFY_SERVICE_SID || '').trim();
+  const twilioPhone = (process.env.TWILIO_PHONE_NUMBER || '').trim();
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+
+  const hasGoogleOAuth = !!googleClientId;
+  const hasTwilioVerify = !!(twilioSid && twilioToken && twilioVerifySid);
+  const hasTwilioSms = !!(twilioSid && twilioToken && twilioPhone);
+  const hasResend = !!resendKey;
 
   // 0. Public Auth Config Endpoint (Exposes non-secret client configuration)
   if (urlPath === '/api/auth/config' && req.method === 'GET') {
     sendJson(res, 200, {
-      googleClientId: process.env.GOOGLE_CLIENT_ID || '',
+      googleClientId,
       googleEnabled: hasGoogleOAuth,
       smsEnabled: hasTwilioVerify || hasTwilioSms,
       emailResetEnabled: hasResend,
@@ -201,9 +208,9 @@ async function handleRequest(req, res) {
       const e164Phone = `${dialCode}${cleanPhone}`;
 
       if (hasTwilioVerify) {
-        const authHeader = 'Basic ' + Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
+        const authHeader = 'Basic ' + Buffer.from(`${twilioSid}:${twilioToken}`).toString('base64');
         const form = new URLSearchParams({ To: e164Phone, Channel: 'sms' });
-        const twRes = await fetch(`https://verify.twilio.com/v2/Services/${process.env.TWILIO_VERIFY_SERVICE_SID}/Verifications`, {
+        const twRes = await fetch(`https://verify.twilio.com/v2/Services/${twilioVerifySid}/Verifications`, {
           method: 'POST',
           headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
           body: form.toString()
@@ -230,13 +237,13 @@ async function handleRequest(req, res) {
           sendJson(res, 400, saved);
           return;
         }
-        const authHeader = 'Basic ' + Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
+        const authHeader = 'Basic ' + Buffer.from(`${twilioSid}:${twilioToken}`).toString('base64');
         const form = new URLSearchParams({
           To: e164Phone,
-          From: process.env.TWILIO_PHONE_NUMBER,
+          From: twilioPhone,
           Body: `Your agnes.ai verification code is ${saved.otp}. Valid for 5 minutes.`
         });
-        const twRes = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${process.env.TWILIO_ACCOUNT_SID}/Messages.json`, {
+        const twRes = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${twilioSid}/Messages.json`, {
           method: 'POST',
           headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
           body: form.toString()
@@ -302,9 +309,9 @@ async function handleRequest(req, res) {
           ? countryCode.trim()
           : (process.env.OTP_COUNTRY_CODE || '+91');
         const e164Phone = `${dialCode}${cleanPhone}`;
-        const authHeader = 'Basic ' + Buffer.from(`${process.env.TWILIO_ACCOUNT_SID}:${process.env.TWILIO_AUTH_TOKEN}`).toString('base64');
+        const authHeader = 'Basic ' + Buffer.from(`${twilioSid}:${twilioToken}`).toString('base64');
         const form = new URLSearchParams({ To: e164Phone, Code: String(otp).trim() });
-        const twRes = await fetch(`https://verify.twilio.com/v2/Services/${process.env.TWILIO_VERIFY_SERVICE_SID}/VerificationCheck`, {
+        const twRes = await fetch(`https://verify.twilio.com/v2/Services/${twilioVerifySid}/VerificationCheck`, {
           method: 'POST',
           headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
           body: form.toString()
@@ -354,7 +361,7 @@ async function handleRequest(req, res) {
         }
         const tokenRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
         const tokenInfo = await tokenRes.json().catch(() => ({}));
-        if (!tokenRes.ok || tokenInfo.aud !== process.env.GOOGLE_CLIENT_ID || !(tokenInfo.email_verified === 'true' || tokenInfo.email_verified === true)) {
+        if (!tokenRes.ok || tokenInfo.aud !== googleClientId || !(tokenInfo.email_verified === 'true' || tokenInfo.email_verified === true)) {
           sendJson(res, 401, { success: false, error: 'Invalid or unverified Google sign-in token.' });
           return;
         }
@@ -367,7 +374,7 @@ async function handleRequest(req, res) {
       if (!allowDemoAuth) {
         sendJson(res, 503, {
           success: false,
-          error: 'Google Sign-In is not configured on this deployment. Add GOOGLE_CLIENT_ID in Vercel Environment Variables.'
+          error: 'Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID to .env (local) or Vercel Environment Variables.'
         });
         return;
       }
@@ -400,7 +407,7 @@ async function handleRequest(req, res) {
         const emailRes = await fetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+            Authorization: `Bearer ${resendKey}`,
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({

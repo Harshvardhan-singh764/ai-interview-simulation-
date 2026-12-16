@@ -1031,42 +1031,58 @@
       }
     });
 
+    function getActiveAuthAlertEl() {
+      const regView = document.getElementById('register-view');
+      if (regView && regView.style.display !== 'none') {
+        return document.getElementById('register-alert');
+      }
+      return document.getElementById('login-alert');
+    }
+
+    function renderGoogleButtonInContainer(gsiId, fallbackId) {
+      if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+      const gsiEl = document.getElementById(gsiId);
+      const fbEl = document.getElementById(fallbackId);
+      if (!gsiEl) return;
+      gsiEl.innerHTML = '';
+      gsiEl.style.display = 'flex';
+      const btnWidth = Math.min(340, Math.max(240, (gsiEl.parentElement && gsiEl.parentElement.clientWidth) || 340));
+      window.google.accounts.id.renderButton(gsiEl, {
+        type: 'standard',
+        theme: 'outline',
+        size: 'large',
+        text: 'continue_with',
+        shape: 'rectangular',
+        width: btnWidth
+      });
+      if (fbEl) fbEl.style.display = 'none';
+    }
+
     async function initGoogleIdentityServices(clientId) {
       for (let i = 0; i < 30; i++) {
         if (window.google && window.google.accounts && window.google.accounts.id) break;
         await new Promise(r => setTimeout(r, 200));
       }
-      if (!window.google || !window.google.accounts || !window.google.accounts.id) return;
+      if (!window.google || !window.google.accounts || !window.google.accounts.id) {
+        const alertEl = getActiveAuthAlertEl();
+        if (alertEl) {
+          alertEl.className = 'alert alert-error';
+          alertEl.innerHTML = '⚠️ Google Sign-In script could not load. Please disable adblockers for accounts.google.com.';
+          alertEl.style.display = 'flex';
+        }
+        return;
+      }
 
       window.google.accounts.id.initialize({
         client_id: clientId,
         callback: handleGoogleCredentialResponse
       });
 
-      const pairs = [
-        ['google-gsi-login', 'google-fallback-login'],
-        ['google-gsi-register', 'google-fallback-register']
-      ];
-      for (const [gsiId, fallbackId] of pairs) {
-        const gsiEl = document.getElementById(gsiId);
-        const fbEl = document.getElementById(fallbackId);
-        if (gsiEl) {
-          gsiEl.style.display = 'flex';
-          window.google.accounts.id.renderButton(gsiEl, {
-            type: 'standard',
-            theme: 'outline',
-            size: 'large',
-            text: 'continue_with',
-            shape: 'rectangular',
-            width: 340
-          });
-          if (fbEl) fbEl.style.display = 'none';
-        }
-      }
+      renderGoogleButtonInContainer('google-gsi-login', 'google-fallback-login');
     }
 
     async function handleGoogleCredentialResponse(response) {
-      const alertEl = document.getElementById('login-alert');
+      const alertEl = getActiveAuthAlertEl();
       if (alertEl) alertEl.style.display = 'none';
       if (!response || !response.credential) return;
 
@@ -1109,6 +1125,11 @@
       if (tabLogin) tabLogin.className = 'auth-tab' + (view === 'login' ? ' active' : '');
       if (tabOtp) tabOtp.className = 'auth-tab' + (view === 'otp' ? ' active' : '');
       if (tabRegister) tabRegister.className = 'auth-tab' + (view === 'register' ? ' active' : '');
+
+      if (authConfig.googleEnabled) {
+        if (view === 'login') renderGoogleButtonInContainer('google-gsi-login', 'google-fallback-login');
+        if (view === 'register') renderGoogleButtonInContainer('google-gsi-register', 'google-fallback-register');
+      }
     }
 
     function togglePass(inputId = 'password') {
@@ -1492,10 +1513,10 @@
 
     function handleGoogleLogin() {
       if (!authConfig.googleEnabled && !authConfig.allowDemoAuth) {
-        const alertEl = document.getElementById('login-alert');
+        const alertEl = getActiveAuthAlertEl();
         if (alertEl) {
           alertEl.className = 'alert alert-error';
-          alertEl.innerHTML = '⚠️ Google Sign-In is not configured yet. Add GOOGLE_CLIENT_ID in Vercel Environment Variables.';
+          alertEl.innerHTML = '⚠️ Google Sign-In is not active yet: add <code>GOOGLE_CLIENT_ID</code> to <code>.env</code> (local) or Vercel Environment Variables.';
           alertEl.style.display = 'flex';
         }
         return;
