@@ -112,6 +112,8 @@ const PUBLIC_STATIC_ALLOWLIST = new Set([
   '/profile.html',
   '/resume.html',
   '/roadmaps.html',
+  '/assets/logo.png',
+  '/assets/favicon.png',
   '/js/firebase-config.js',
   '/js/questions.js',
   '/js/utils.js',

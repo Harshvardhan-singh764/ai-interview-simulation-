@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>agnes.ai — Sign In with Google</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎯</text></svg>">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
   <meta name="description" content="Sign in to agnes.ai with Google. Practice AI-driven technical and behavioral interviews with real-time proctoring and feedback.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -62,25 +62,13 @@
       margin-bottom: 22px;
     }
 
-    .brand-mark {
-      width: 56px;
-      height: 56px;
-      background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
-      border-radius: 16px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 26px;
-      margin-bottom: 12px;
-      box-shadow: 0 8px 24px rgba(30, 58, 138, 0.25);
-    }
-
-    .auth-title {
-      font-size: 24px;
-      font-weight: 800;
-      letter-spacing: -0.5px;
-      color: #0f172a;
-      margin: 0 0 6px;
+    .auth-logo {
+      height: 112px;
+      width: auto;
+      max-width: 100%;
+      display: block;
+      margin: 0 auto 10px;
+      object-fit: contain;
     }
 
     .auth-subtitle {
@@ -215,8 +203,7 @@
 
   <div class="auth-wrapper">
     <div class="auth-header">
-      <div class="brand-mark">🎯</div>
-      <h1 class="auth-title">agnes.ai</h1>
+      <img src="assets/logo.png" alt="agnes.ai" class="auth-logo">
       <p class="auth-subtitle">AI-Powered Technical &amp; Behavioral Simulation</p>
     </div>
 

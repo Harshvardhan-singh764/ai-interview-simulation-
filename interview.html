@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Interview Session — agnes.ai</title>
+  <link rel="icon" type="image/png" href="assets/favicon.png">
   <meta name="description" content="Live AI interview session with timer, voice input, and real-time feedback.">
   <link rel="stylesheet" href="js/css/style.css">
   <!-- Client-side TensorFlow.js & COCO-SSD for real-time mobile/calculator/object detection -->
@@ -36,8 +37,18 @@
     }
 
     .topbar-logo {
-      display: flex; align-items: center; gap: 10px;
-      color: white; font-weight: 700; font-size: 15px;
+      display: flex; align-items: center;
+      background: rgba(255, 255, 255, 0.96);
+      padding: 4px 10px;
+      border-radius: 10px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+    }
+
+    .topbar-logo img {
+      height: 38px;
+      width: auto;
+      display: block;
+      object-fit: contain;
     }
 
     .topbar-session-info {
@@ -464,7 +475,7 @@
   <div class="interview-topbar">
     <div class="topbar-left">
       <div class="topbar-logo">
-        <span style="font-size:20px">🎯</span> agnes.ai
+        <img src="assets/logo.png" alt="agnes.ai">
       </div>
       <div class="topbar-session-info" id="session-info">Loading...</div>
     </div>
